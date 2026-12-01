@@ -1,28 +1,152 @@
-My Bank — កម្មវិធីធនាគារចល័ត (Flutter & Firebase)My Bank គឺជាកម្មវិធីធនាគារឌីជីថល (Mobile Banking App) អភិវឌ្ឍដោយប្រើ Flutter និង Firebase ដែលគាំទ្រការប្រើប្រាស់ ២ ភាសា (ខ្មែរ / English) ព្រមទាំងមានមុខងារហិរញ្ញវត្ថុ និងសុវត្ថិភាពពេញលេញដូចកម្មវិធីធនាគារពិតៗនៅកម្ពុជា។មុខងារសំខាន់ៗ (Key Features)១. គណនី ២ រូបិយប័ណ្ណ និងការផ្ទេរប្រាក់លេខគណនីដាច់ដោយឡែក៖ គណនីនីមួយៗមានលេខកុង USD (001xxxxxx) និង KHR (002xxxxxx) ខុសគ្នា ដោយគណនីថ្មីទទួលបានប្រាក់ស្វាគមន៍ $100.00 ក្នុងកុង USD។ផ្ទេរប្រាក់រហ័ស៖ ស្គាល់ឈ្មោះម្ចាស់គណនី និងប្តូររូបិយប័ណ្ណស្វ័យប្រវត្តិពេលវាយលេខកុង USD ឬ KHR ព្រមទាំងមានបញ្ជីអ្នកទទួលញឹកញាប់ (Favorite Contacts) និងការបញ្ជាក់ដោយ PIN 4 ខ្ទង់។ដាក់ប្រាក់ ដកប្រាក់ និងប្តូរប្រាក់៖ គាំទ្រប្រតិបត្តិការដាក់-ដកប្រាក់ទាំង ២ រូបិយប័ណ្ណ និងប្តូរប្រាក់ USD ↔ KHR ភ្លាមៗ។២. ប្រព័ន្ធ Bakong KHQR & Split Billកាត KHQR រចនាបថ Bakong៖ បង្ហាញ Logo រូបិយប័ណ្ណ ($ សម្រាប់ USD / ៛ សម្រាប់ KHR) នៅចំកណ្តាល QR អាចកំណត់ចំនួនទឹកប្រាក់ទារប្រាក់ (Request Money) ចែករំលែក ឬចុច រក្សាទុកចូល Gallery ទូរសព្ទផ្ទាល់។ស្កេន KHQR ពីកាមេរ៉ា និងរូបភាព៖ ស្កេនតាមកាមេរ៉ាផ្ទាល់ ឬជ្រើសរើសរូបភាព KHQR ពី Gallery (Upload QR) ដើម្បីបំពេញលេខគណនី និងទឹកប្រាក់ស្វ័យប្រវត្តិ។ចែកវិក្កយបត្រ (Split Bill)៖ គណនាចំណែកប្រាក់សម្រាប់មិត្តភក្តិម្នាក់ៗ ហើយបង្កើតកាត KHQR ផ្ញើចែកគ្នាបង់ប្រាក់ភ្លាមៗ។៣. ការទូទាត់ ហិរញ្ញវត្ថុ និងរង្វាន់សេវាទូទាត់៖ បញ្ចូលកាតទូរសព្ទ (Top-up) បង់វិក្កយបត្រ (Bill Payment) និងគ្រប់គ្រងកាតនិម្មិត (Virtual Card ជាមួយមុខងារបង្កកកាត Freeze/Unfreeze)។ផែនការហិរញ្ញវត្ថុ៖ គោលដៅសន្សំប្រាក់ (Savings Goals), កំណត់ថវិកាចំណាយប្រចាំខែ (Monthly Budget), គណនាកម្ចី & បញ្ញើមានកាលកំណត់ (Loan & Fixed Deposit), កាលវិភាគរំលឹកបង់ប្រាក់ (Scheduled Payments) និងក្រាហ្វិកវិភាគចំណាយ (Analytics)។ពិន្ទុសន្សំ និងណែនាំមិត្តភក្តិ៖ សន្សំពិន្ទុ Rewards ប្តូរជាលុយ Cashback និងប្រព័ន្ធកូដណែនាំមិត្តភក្តិ (MYBANKxxxx) ទទួលប្រាក់រង្វាន់ +$5.00 និង +200 pts ទាំងសងខាង។៤. ប្រវត្តិ របាយការណ៍ PDF ការជូនដំណឹង និងសុវត្ថិភាពប្រវត្តិ និងរបាយការណ៍ PDF៖ ស្វែងរក ចម្រោះតាមរូបិយប័ណ្ណ (ទាំងអស់ / USD / KHR) ឬប្រាក់ចូល-ចេញ មើលវិក្កយបត្រឌីជីថល (E-Receipt) និងនាំចេញរបាយការណ៍ធនាគារជាឯកសារ PDF។ប្រអប់ជូនដំណឹង ៣ ផ្នែក៖ បែងចែកជា ប្រតិបត្តិការ (Transactions), សេចក្តីប្រកាស (Notices) និង ដំណឹងសំខាន់ (Important Alerts)។សុវត្ថិភាពខ្ពស់៖ លេខ PIN 4 ខ្ទង់, App Lock, កម្រិតផ្ទេរប្រាក់ប្រចាំថ្ងៃ (Daily Transfer Limit), ប្តូរពាក្យសម្ងាត់ Login និង ប្រវត្តិការចូលគណនី (Login History) កត់ត្រាម៉ូឌែលទូរសព្ទ និងថ្ងៃម៉ោងជាក់ស្តែង។ការតុបតែងអេក្រង់៖ មាន Dark Mode, ប្តូរម៉ូដកាតធនាគារ និងផ្ទៃខាងក្រោយរចនាបថកម្ពុជា/VIP។បច្ចេកវិទ្យា និង Packages សំខាន់ៗ (Tech Stack)ផ្នែក / Packageតួនាទីប្រើប្រាស់Flutter & Dartអភិវឌ្ឍចំណុចប្រទាក់អ្នកប្រើប្រាស់ (UI) និងតក្កវិជ្ជាកម្មវិធីFirebase Authគ្រប់គ្រងការចុះឈ្មោះ ចូលគណនី និងផ្លាស់ប្តូរពាក្យសម្ងាត់Cloud Firestoreរក្សាទុកទិន្នន័យគណនី សមតុល្យ ប្រតិបត្តិការ និងការកំណត់បែប Real-timeqr_flutter & mobile_scannerបង្កើតកូដ KHQR និងស្កេន QR ពីកាមេរ៉ា ឬរូបភាពgal & share_plusរក្សាទុករូបភាព KHQR ចូល Gallery ទូរសព្ទ និងចែករំលែកឯកសារpdf & path_providerបង្កើតរបាយការណ៍ធនាគារ PDF និងរក្សាទុកឯកសារបណ្តោះអាសន្នimage_pickerជ្រើសរើសរូបភាព Profile ផ្ទៃខាងក្រោយ និងរូបភាព KHQR ពីទូរសព្ទdevice_info_plusចាប់យកម៉ូឌែលទូរសព្ទ និងជំនាន់ OS សម្រាប់ប្រវត្តិការចូលគណនីរចនាសម្ព័ន្ធ Folder និងតួនាទីឯកសារ (Project Structure)bank_app/
-├── android/                  # ការកំណត់សម្រាប់ Android (Manifest, Gradle, Firebase config)
+# My Bank — Flutter Mobile Banking App
+
+កម្មវិធីធនាគារឌីជីថល **My Bank** អភិវឌ្ឍន៍ដោយ **Flutter** និង **Firebase** ដែលគាំទ្រគណនីពីររូបិយប័ណ្ណ (**USD** និង **KHR**) ប្រព័ន្ធ **KHQR រចនាបថ Bakong** ការផ្ទេរប្រាក់ សុវត្ថិភាព PIN/App Lock និងរបាយការណ៍ PDF។
+
+---
+
+## មុខងារសំខាន់ៗ (Core Features)
+
+- **គណនីពីររូបិយប័ណ្ណ (Dual Currency Accounts):** លេខគណនីដាច់ដោយឡែកសម្រាប់ប្រាក់ដុល្លារ (`001xxxxxx`) និងប្រាក់រៀល (`002xxxxxx`) ព្រមទាំងការប្តូរប្រាក់ (Exchange)។
+- **Bakong-Style KHQR & Split Bill:** បង្កើតកាត KHQR មាន Logo `$` / `៛` នៅចំកណ្តាល រក្សាទុកចូល Gallery ចែករំលែក ស្កេនពីកាមេរ៉ា ឬ Upload រូប QR ពីទូរសព្ទ និងចែកវិក្កយបត្រជាមួយមិត្តភក្តិ។
+- **ផ្ទេរប្រាក់ និងទូទាត់សេវាកម្ម:** ផ្ទេរប្រាក់តាមលេខគណនី/QR ដាក់-ដកប្រាក់ បញ្ចូលកាតទូរសព្ទ បង់វិក្កយបត្រ និងគ្រប់គ្រងកាតនិម្មិត (Virtual Card)។
+- **គ្រប់គ្រងហិរញ្ញវត្ថុផ្ទាល់ខ្លួន:** គោលដៅសន្សំប្រាក់ (Savings Goals) ពិន្ទុសន្សំប្តូរជា Cashback (Rewards) កំណត់ថវិកាប្រចាំខែ (Budget) គណនាកម្ចី និងបញ្ញើមានកាលកំណត់ (Loan & FD) កាលវិភាគរំលឹកបង់ប្រាក់ និងវិភាគចំណូល-ចំណាយ (Analytics)។
+- **ប្រវត្តិ វិក្កយបត្រ និងប្រអប់ជូនដំណឹង:** ចម្រោះប្រតិបត្តិការតាមរូបិយប័ណ្ណ (**ALL / USD / KHR**) ទាញយករបាយការណ៍ **PDF Statement** វិក្កយបត្រ **E-Receipt** និងប្រអប់ជូនដំណឹង ៣ ផ្នែក (**ប្រតិបត្តិការ / សេចក្តីប្រកាស / ដំណឹងសំខាន់**)។
+- **សុវត្ថិភាព និងប្រព័ន្ធណែនាំមិត្តភក្តិ:** ចាក់សោកម្មវិធី (PIN / Biometric App Lock) កម្រិតផ្ទេរប្រាក់ប្រចាំថ្ងៃ (Daily Transfer Limit) ប្រវត្តិការចូលគណនីតាមម៉ូឌែលទូរសព្ទ (Login History) ប្តូរពាក្យសម្ងាត់ និងកូដណែនាំមិត្តភក្តិ (Referral Code)។
+- **ការកំណត់ និងរចនាបថ:** គាំទ្រភាសា **ខ្មែរ / English**, **Dark Mode**, ប្តូរម៉ូដកាតធនាគារ និងផ្ទៃខាងក្រោយទំព័រដើម។
+
+---
+
+## បច្ចេកវិទ្យាដែលប្រើ (Tech Stack)
+
+| ផ្នែក | បច្ចេកវិទ្យា / Packages |
+| :--- | :--- |
+| **Framework & Language** | Flutter, Dart |
+| **Backend & Database** | Firebase Authentication, Cloud Firestore |
+| **QR & Scanner** | `qr_flutter`, `mobile_scanner`, `gal`, `image_picker` |
+| **PDF & Sharing** | `pdf`, `path_provider`, `share_plus` |
+| **Device & Security** | `device_info_plus`, PIN & Biometric App Lock |
+
+---
+
+## រចនាសម្ព័ន្ធគម្រោង (Project Structure)
+
+```text
+bank_app/
+├── android/                  # កូដ និងការកំណត់សម្រាប់ Android (Manifest, Gradle, google-services.json)
 ├── assets/                   # រូបភាព និង App Icon របស់កម្មវិធី
-├── ios/ web/ windows/ ...    # ឯកសារគាំទ្រប្រព័ន្ធប្រតិបត្តិការផ្សេងៗ
-├── lib/                      # កូដស្នូលទាំងអស់របស់កម្មវិធី Flutter
-│   ├── main.dart             # ចំណុចចាប់ផ្តើមកម្មវិធី (Entry Point)
+├── ios/                      # កូដ និងការកំណត់សម្រាប់ iOS
+├── lib/
+│   ├── main.dart             # ចំណុចចាប់ផ្តើមកម្មវិធី Theme ភាសា និង Auth Gate
 │   ├── firebase_options.dart # ការកំណត់ភ្ជាប់ Firebase (បង្កើតដោយ FlutterFire CLI)
-│   ├── services/             # តក្កវិជ្ជាភ្ជាប់ Backend និងការកំណត់ទូទៅ
-│   ├── widgets/              # ផ្នែក UI ដែលប្រើឡើងវិញលើច្រើនអេក្រង់
-│   └── screens/              # អេក្រង់ទាំងអស់របស់កម្មវិធី
-├── firebase.json             # ការកំណត់គម្រោង Firebase
-├── pubspec.yaml              # បញ្ជី Packages, Fonts និង Assets របស់គម្រោង
-└── README.md                 # ឯកសារណែនាំ និងពន្យល់ពីគម្រោង
-១. Folder lib/services/ — សេវាកម្ម និងការគ្រប់គ្រងទិន្នន័យឯកសារតួនាទីauth_service.dartគ្រប់គ្រង Login, Register (បង្កើតកុង USD 001 & KHR 002, ប្រាក់ស្វាគមន៍ $100 និងរង្វាន់ Referral), ប្តូរ Password, ប្តូរ PIN, កែឈ្មោះ/រូបភាព Profile និងកត់ត្រាប្រវត្តិ Login History ជាមួយម៉ូឌែលទូរសព្ទ។bank_service.dartដំណើរការប្រតិបត្តិការធនាគារស្នូលដូចជា ដាក់ប្រាក់ (Deposit), ដកប្រាក់ (Withdraw) និងអាប់ដេតការកំណត់កម្មវិធី (Dark Mode, App Lock) ទៅ Firestore។app_settings.dartគ្រប់គ្រងស្ថានភាពរួមក្នុងកម្មវិធី (Global State) ដូចជា ភាសា ផ្ទៃងងឹត ផ្ទៃខាងក្រោយ និងការបើកផ្ទាំងចាក់សោ App Lock។app_strings.dartផ្ទុកឃ្លាបកប្រែ ២ ភាសា (ខ្មែរ និង English) និង AppLanguageScope សម្រាប់ប្តូរភាសាភ្លាមៗលើគ្រប់អេក្រង់។២. Folder lib/widgets/ — ផ្នែក UI ប្រើឡើងវិញ (Reusable Components)ឯកសារតួនាទីkhqr_card.dartរចនាកាត Bakong KHQR (ក្បាលក្រហមកាត់ជ្រុង បន្ទាត់ដាច់ៗ និង Logo រូបិយប័ណ្ណ $ / ៛ នៅចំកណ្តាល QR) ប្រើលើទាំងអេក្រង់ My QR និង Split Bill។bank_card_themes.dartផ្ទុកម៉ូដពណ៌កាតធនាគារ ផ្ទាំងជ្រើសរើសម៉ូដកាត និង Logo ប្រភេទកាត។connection_status_banner.dartពិនិត្យសេវាអ៊ីនធឺណិត និងបង្ហាញរបារព្រមាននៅពេលទូរសព្ទដាច់សេវា (Offline)។favorite_contacts_bar.dartបង្ហាញបញ្ជីអ្នកទទួលដែលផ្ទេរប្រាក់ញឹកញាប់ ដើម្បីចុចជ្រើសរើសបានលឿនក្នុងអេក្រង់ Transfer។language_setting_tile.dartជួរម៉ឺនុយសម្រាប់ប្តូរភាសាខ្មែរ / English ក្នុងទំព័រ Profile។success_overlay.dartផ្ទាំងបង្ហាញជោគជ័យមានចលនា ក្រោយពេលផ្ទេរ ដាក់ ឬដកប្រាក់រួចរាល់។៣. Folder lib/screens/ — អេក្រង់ទាំងអស់របស់កម្មវិធីក. ការចូលប្រើ និងទំព័រដើមឯកសារតួនាទីlogin_screen.dartអេក្រង់ចូលគណនីដោយប្រើលេខទូរសព្ទ និងពាក្យសម្ងាត់។register_screen.dartអេក្រង់ចុះឈ្មោះបង្កើតគណនីថ្មី និងប្រអប់បំពេញកូដណែនាំមិត្តភក្តិ (Referral Code)។home_screen.dartទំព័រដើមសំខាន់៖ មានកាតធនាគារបង្ហាញសមតុល្យ + លេខកុង USD & KHR ទាំង ២, ប៊ូតុងលាក់សមតុល្យ, សេវាកម្មរហ័សទាំង ៨, កាតហិរញ្ញវត្ថុទាំង ៤, ការដាស់តឿនថវិកា/បង់ប្រាក់, ប្រតិបត្តិការថ្មីៗ និងរបាររុករកខាងក្រោម (Bottom Nav + ប៊ូតុង Scan QR)។ខ. ការផ្ទេរប្រាក់ KHQR និងប្រវត្តិឯកសារតួនាទីtransfer_screen.dartផ្ទេរប្រាក់ទៅគណនីផ្សេង ស្គាល់ទាំងលេខកុង USD & KHR ពិនិត្យកម្រិតផ្ទេរប្រចាំថ្ងៃ និងបញ្ជាក់ដោយ PIN 4 ខ្ទង់។qr_screen.dartបង្ហាញ My KHQR ផ្ទាល់ខ្លួន, ប្តូររវាងកុង USD/KHR, កំណត់ចំនួនទឹកប្រាក់ទារប្រាក់, រក្សាទុកចូល Gallery, ចែករំលែក និងចម្លងលេខគណនី។scan_qr_screen.dartស្កេន KHQR តាមកាមេរ៉ា ឬជ្រើសរូបភាព QR ពី Gallery ដើម្បីផ្ទេរប្រាក់ភ្លាមៗ។split_bill_screen.dartចែកវិក្កយបត្រជាមួយមិត្តភក្តិ និងបង្កើត KHQR សម្រាប់ចំណែកម្នាក់ៗ។history_screen.dartមើលប្រវត្តិប្រតិបត្តិការទាំងអស់ ស្វែងរក ចម្រោះតាមរូបិយប័ណ្ណ (ALL / USD / KHR) ឬប្រាក់ចូល-ចេញ និងនាំចេញរបាយការណ៍ធនាគារ PDF។receipt_screen.dartបង្ហាញវិក្កយបត្រឌីជីថលលម្អិត (E-Receipt) សម្រាប់ប្រតិបត្តិការនីមួយៗ។notifications_screen.dartប្រអប់ជូនដំណឹង ៣ Tab៖ ប្រតិបត្តិការ, សេចក្តីប្រកាសធនាគារ និងដំណឹងសំខាន់ស្វ័យប្រវត្តិតាមស្ថានភាពគណនី។គ. សេវាធនាគារ និងផែនការហិរញ្ញវត្ថុឯកសារតួនាទីexchange_screen.dartប្តូរប្រាក់រវាងគណនី USD និង KHR។topup_screen.dartបញ្ចូលកាតទូរសព្ទតាមប្រព័ន្ធទូរសព្ទនានា។bill_payment_screen.dartទូទាត់វិក្កយបត្រទឹក ភ្លើង អ៊ីនធឺណិត និងសេវាផ្សេងៗ។virtual_card_screen.dartគ្រប់គ្រងកាតធនាគារនិម្មិត បើក/បង្កកកាត និងសាកល្បងទូទាត់អនឡាញ។savings_goal_screen.dartបង្កើតគោលដៅសន្សំប្រាក់ ដាក់បន្ថែម និងដកប្រាក់សន្សំ។rewards_screen.dartមើលពិន្ទុសន្សំ Claim ពិន្ទុពីប្រតិបត្តិការ និងប្តូរពិន្ទុជាប្រាក់ Cashback។budget_screen.dartកំណត់កម្រិតចំណាយប្រចាំខែ និងតាមដានភាគរយនៃការចំណាយ។loan_deposit_screen.dartគណនាការប្រាក់កម្ចី និងបើក/គ្រប់គ្រងគណនីបញ្ញើមានកាលកំណត់ (Fixed Deposit)។scheduled_payments_screen.dartកត់ត្រាកាលវិភាគបង់ប្រាក់ប្រចាំខែ និងដាស់តឿនមុនថ្ងៃកំណត់។analytics_screen.dartវិភាគទិន្នន័យចំណូល-ចំណាយតាមប្រភេទប្រតិបត្តិការ។ឃ. គណនី សុវត្ថិភាព និងការកំណត់ឯកសារតួនាទីprofile_screen.dartគ្រប់គ្រងព័ត៌មានផ្ទាល់ខ្លួន រូបភាព Profile លេខកុង USD/KHR, Dark Mode, ភាសា, App Lock, Daily Transfer Limit, កំណត់/ប្តូរ PIN, ប្តូរ Password និង Logout។login_history_screen.dartបង្ហាញប្រវត្តិការចូលគណនី (ម៉ូឌែលទូរសព្ទ, Android/iOS, ថ្ងៃម៉ោង និងប្រវត្តិប្តូរពាក្យសម្ងាត់)។referral_screen.dartបង្ហាញកូដណែនាំមិត្តភក្តិ ចម្លង/ចែករំលែក ស្ថិតិរង្វាន់សរុប និងបញ្ជីមិត្តភក្តិដែលបានចូលរួម។background_picker_screen.dartជ្រើសរើសផ្ទៃខាងក្រោយទំព័រដើម (Theme កម្ពុជា/VIP ឬរូបភាពផ្ទាល់ខ្លួន)។help_center_screen.dartមជ្ឈមណ្ឌលជំនួយ លេខទូរសព្ទទាក់ទង អត្រាប្តូរប្រាក់ និងសំណួរញឹកញាប់ (FAQ)។រចនាសម្ព័ន្ធទិន្នន័យ Firebase Firestoreusers/{uid} — រក្សាទុកឈ្មោះ, លេខទូរសព្ទ, accountNumber (USD), accountNumberKhr (KHR), balance, balanceKhr, pin, referralCode, rewardPoints, monthlyBudgetUsd, dailyTransferLimitUsd និងការកំណត់កម្មវិធី។users/{uid}/login_history — កំណត់ត្រាម៉ូឌែលទូរសព្ទ និងពេលវេលាចូលគណនី។users/{uid}/scheduled_payments — កាលវិភាគរំលឹកបង់ប្រាក់ប្រចាំខែ។Subcollections ផ្សេងៗ — បញ្ជី Favorite Contacts និង Savings Goals។transactions/{txId} — កំណត់ត្រាប្រតិបត្តិការទាំងអស់ (ផ្ទេរ ដាក់ ដក ប្តូរប្រាក់ បង់វិក្កយបត្រ បញ្ចូលកាត កាតនិម្មិត សន្សំ Cashback និងបញ្ញើមានកាលកំណត់)។announcements/{docId} — សេចក្តីប្រកាសពីធនាគារដែលបង្ហាញក្នុងផ្ទាំងជូនដំណឹង។របៀបទាញយក និងដំណើរការគម្រោង (Setup & Run)តម្រូវការជាមុន៖ ត្រូវមាន Flutter SDK ដំឡើងស្រាប់លើកុំព្យូទ័រ។# ១. ទាញយកកូដគម្រោងពី GitHub
-git clone https://github.com/kvavmesa/G4-Project-Flutter.git
+│   ├── screens/              # អេក្រង់ទាំងអស់របស់កម្មវិធី
+│   ├── services/             # Logic ភ្ជាប់ Firebase, Auth, Bank, Settings និង PDF
+│   └── widgets/              # UI Components ដែលប្រើឡើងវិញលើច្រើនអេក្រង់
+├── test/                     # ឯកសារតេស្តកម្មវិធី
+├── firebase.json             # ការកំណត់ Firebase Project
+├── pubspec.yaml              # បញ្ជី Packages, Assets និងការកំណត់ App
+└── README.md                 # ឯកសារណែនាំគម្រោង
+```
+
+---
+
+## តួនាទីឯកសារនីមួយៗក្នុង `lib/`
+
+### 1. Services (`lib/services/`)
+
+| ឯកសារ | តួនាទី |
+| :--- | :--- |
+| `auth_service.dart` | ចូលគណនី (Login) ចុះឈ្មោះ (Register) បង្កើតលេខកុង USD/KHR កូដណែនាំមិត្តភក្តិ កត់ត្រា Login History និងប្តូរ PIN/Password |
+| `bank_service.dart` | ដំណើរការប្រតិបត្តិការធនាគារ (ដាក់-ដកប្រាក់ ប្តូរប្រាក់ ទូទាត់ និងអាប់ដេតការកំណត់) |
+| `statement_pdf_service.dart` | រៀបចំ និងបង្កើតឯកសាររបាយការណ៍ធនាគារជាទម្រង់ PDF |
+| `app_settings.dart` | គ្រប់គ្រងស្ថានភាព Dark Mode ភាសា Background និង App Lock ទូទាំងកម្មវិធី |
+| `app_strings.dart` | រក្សាទុកអត្ថបទបកប្រែពីរភាសា (ខ្មែរ / English) |
+
+### 2. Widgets (`lib/widgets/`)
+
+| ឯកសារ | តួនាទី |
+| :--- | :--- |
+| `khqr_card.dart` | កាត KHQR រចនាបថ Bakong ក្បាលក្រហមកាត់ជ្រុង និង Logo `$` / `៛` នៅចំកណ្តាល QR |
+| `bank_card_themes.dart` | ជម្រើសពណ៌ និងរចនាបថកាតធនាគារលើទំព័រដើម |
+| `favorite_contacts_bar.dart` | របារបញ្ជីគណនីដែលផ្ទេរញឹកញាប់សម្រាប់ជ្រើសរើសរហ័ស |
+| `connection_status_banner.dart` | ពិនិត្យ និងបង្ហាញផ្ទាំងដាស់តឿនពេលទូរសព្ទគ្មានសេវាអ៊ីនធឺណិត |
+| `success_overlay.dart` | ផ្ទាំងបង្ហាញជោគជ័យ (Animation) ក្រោយផ្ទេរប្រាក់ ឬដាក់-ដកប្រាក់ |
+| `language_setting_tile.dart` | ប៊ូតុងប្តូរភាសា ខ្មែរ / English ក្នុងទំព័រ Profile |
+| `forgot_password_button.dart` | មុខងារជំនួយពេលភ្លេចពាក្យសម្ងាត់លើអេក្រង់ Login |
+
+### 3. Screens (`lib/screens/`)
+
+#### ការចូលគណនី និងទំព័រដើម
+| ឯកសារ | តួនាទី |
+| :--- | :--- |
+| `login_screen.dart` | អេក្រង់ចូលគណនីដោយប្រើលេខទូរសព្ទ និងពាក្យសម្ងាត់ |
+| `register_screen.dart` | អេក្រង់បង្កើតគណនីថ្មី (ទទួលប្រាក់ស្វាគមន៍ `$100` + គាំទ្រកូដ Referral) |
+| `home_screen.dart` | ទំព័រដើមបង្ហាញកាតសមតុល្យ USD/KHR សេវាកម្មរហ័ស និងប្រតិបត្តិការថ្មីៗ |
+| `notifications_screen.dart` | ប្រអប់ជូនដំណឹង ៣ Tab (ប្រតិបត្តិការ / សេចក្តីប្រកាស / ដំណឹងសំខាន់) |
+
+#### ការផ្ទេរប្រាក់ QR និងប្រវត្តិ
+| ឯកសារ | តួនាទី |
+| :--- | :--- |
+| `transfer_screen.dart` | ផ្ទេរប្រាក់រវាងគណនី ស្គាល់ទាំងកុង USD និង KHR ព្រមទាំងពិនិត្យ Daily Limit & PIN |
+| `qr_screen.dart` | បង្ហាញ My KHQR កំណត់ចំនួនទឹកប្រាក់ រក្សាទុកចូល Gallery និងចែករំលែក |
+| `scan_qr_screen.dart` | ស្កេន KHQR តាមកាមេរ៉ា ឬរើសរូបភាព QR ពី Gallery ក្នុងទូរសព្ទ |
+| `split_bill_screen.dart` | គណនាចែកវិក្កយបត្រតាមចំនួនមនុស្ស និងបង្កើត KHQR សម្រាប់ផ្ញើឱ្យមិត្តភក្តិ |
+| `history_screen.dart` | ប្រវត្តិប្រតិបត្តិការពេញលេញ ចម្រោះតាម ALL/USD/KHR ស្វែងរក និង Export PDF |
+| `receipt_screen.dart` | បង្ហាញវិក្កយបត្រលម្អិត (E-Receipt) សម្រាប់ប្រតិបត្តិការនីមួយៗ |
+
+#### សេវាធនាគារ និងផែនការហិរញ្ញវត្ថុ
+| ឯកសារ | តួនាទី |
+| :--- | :--- |
+| `exchange_screen.dart` | ប្តូរប្រាក់រវាងគណនី USD និង KHR |
+| `topup_screen.dart` | បញ្ចូលកាតទូរសព្ទតាមប្រព័ន្ធទូរសព្ទនានា |
+| `bill_payment_screen.dart` | ទូទាត់វិក្កយបត្រទឹក ភ្លើង អ៊ីនធឺណិត និងសេវាផ្សេងៗ |
+| `virtual_card_screen.dart` | គ្រប់គ្រងកាតនិម្មិត បើក/បង្កកកាត និងសាកល្បងទូទាត់អនឡាញ |
+| `savings_goal_screen.dart` | បង្កើតគោលដៅសន្សំប្រាក់ ដាក់បន្ថែម និងដកប្រាក់សន្សំ |
+| `rewards_screen.dart` | មើលពិន្ទុសន្សំ Claim ពិន្ទុពីប្រតិបត្តិការ និងប្តូរពិន្ទុជា Cashback |
+| `budget_screen.dart` | កំណត់កម្រិតចំណាយប្រចាំខែ និងតាមដានភាគរយនៃការចំណាយ |
+| `loan_deposit_screen.dart` | គណនាការប្រាក់កម្ចី និងបើក/គ្រប់គ្រងបញ្ញើមានកាលកំណត់ (Fixed Deposit) |
+| `scheduled_payments_screen.dart` | កត់ត្រាកាលវិភាគបង់ប្រាក់ប្រចាំខែ និងដាស់តឿនមុនថ្ងៃកំណត់ |
+| `analytics_screen.dart` | វិភាគទិន្នន័យចំណូល-ចំណាយតាមប្រភេទប្រតិបត្តិការ |
+
+#### គណនី សុវត្ថិភាព និងការកំណត់
+| ឯកសារ | តួនាទី |
+| :--- | :--- |
+| `profile_screen.dart` | គ្រប់គ្រងព័ត៌មានផ្ទាល់ខ្លួន រូបភាព Profile លេខកុង USD/KHR Dark Mode ភាសា App Lock កម្រិតផ្ទេរប្រាក់ PIN និង Password |
+| `login_history_screen.dart` | បង្ហាញប្រវត្តិការចូលគណនី (ម៉ូឌែលទូរសព្ទ OS ថ្ងៃម៉ោង និងប្រវត្តិប្តូរពាក្យសម្ងាត់) |
+| `referral_screen.dart` | បង្ហាញកូដណែនាំមិត្តភក្តិ ចម្លង/ចែករំលែក ស្ថិតិរង្វាន់ និងបញ្ជីមិត្តភក្តិ |
+| `background_picker_screen.dart` | ជ្រើសរើសផ្ទៃខាងក្រោយទំព័រដើម (Theme កម្ពុជា/VIP ឬរូបភាពផ្ទាល់ខ្លួន) |
+| `help_center_screen.dart` | មជ្ឈមណ្ឌលជំនួយ លេខទំនាក់ទំនង អត្រាប្តូរប្រាក់ និងសំណួរញឹកញាប់ (FAQ) |
+
+---
+
+## រចនាសម្ព័ន្ធទិន្នន័យ Firebase Firestore
+
+- **`users/{uid}`** — រក្សាទុកឈ្មោះ លេខទូរសព្ទ `accountNumber` (USD), `accountNumberKhr` (KHR), `balance`, `balanceKhr`, `pin`, `referralCode`, `rewardPoints`, `monthlyBudgetUsd`, `dailyTransferLimitUsd` និងការកំណត់កម្មវិធី។
+  - **`users/{uid}/login_history`** — កំណត់ត្រាម៉ូឌែលទូរសព្ទ និងពេលវេលាចូលគណនី។
+  - **`users/{uid}/scheduled_payments`** — កាលវិភាគរំលឹកបង់ប្រាក់ប្រចាំខែ។
+  - **Subcollections ផ្សេងៗ** — Favorite Contacts និង Savings Goals។
+- **`transactions/{txId}`** — កំណត់ត្រាប្រតិបត្តិការទាំងអស់ (ផ្ទេរ ដាក់-ដក ប្តូរប្រាក់ បង់វិក្កយបត្រ បញ្ចូលកាត កាតនិម្មិត សន្សំ Cashback និងបញ្ញើមានកាលកំណត់)។
+- **`announcements/{docId}`** — សេចក្តីប្រកាសពីធនាគារដែលបង្ហាញក្នុងផ្ទាំងជូនដំណឹង។
+
+---
+
+## របៀបទាញយក និងដំណើរការគម្រោង (Setup & Run)
+
+តម្រូវការជាមុន៖ ត្រូវមាន **Flutter SDK** ដំឡើងស្រាប់លើកុំព្យូទ័រ។
+
+```powershell
+# 1. ទាញយកកូដគម្រោងពី GitHub
+git clone [https://github.com/kvavmesa/G4-Project-Flutter.git](https://github.com/kvavmesa/G4-Project-Flutter.git)
 cd G4-Project-Flutter
 
-# ២. ទាញយក Packages ទាំងអស់
+# 2. ទាញយក Packages ទាំងអស់
 flutter pub get
 
-# ៣. ពិនិត្យកំហុសកូដ
-flutter analyze
-
-# ៤. ដំណើរការលើទូរសព្ទ ឬ Emulator
+# 3. ដំណើរការលើទូរសព្ទ ឬ Emulator
 flutter run
+```
 
-# ៥. បង្កើតឯកសារ Release APK ទំហំតូចសម្រាប់ដំឡើងលើ Android
+### បង្កើតឯកសារ Android APK (Release Build)
+
+```powershell
 flutter build apk --release --split-per-abi
+```
