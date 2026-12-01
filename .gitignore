@@ -43,3 +43,7 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+bank-admin-web/node_modules/
+bank-admin-web/dist/
+bank-admin-web/.env

@@ -1,9 +1,11 @@
-import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../services/bank_service.dart';
+import '../services/app_settings.dart';
+import '../services/app_strings.dart';
+import '../widgets/bank_card_themes.dart';
+import '../widgets/success_overlay.dart';
 import 'receipt_screen.dart';
 
 class VirtualCardScreen extends StatefulWidget {
@@ -13,642 +15,231 @@ class VirtualCardScreen extends StatefulWidget {
   State<VirtualCardScreen> createState() => _VirtualCardScreenState();
 }
 
-class _VirtualCardScreenState extends State<VirtualCardScreen>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _flipController;
-  late Animation<double> _flipAnimation;
+class _VirtualCardScreenState extends State<VirtualCardScreen> {
+  final _merchantController = TextEditingController();
+  final _amountController = TextEditingController();
+  final _pinController = TextEditingController();
 
-  bool _isFront = true;
-  bool _showSensitive = false;
-  bool _isBusy = false;
+  bool _showCardDetails = false;
+  bool _isSubmitting = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _flipController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 550),
-    );
-    _flipAnimation = Tween<double>(begin: 0, end: pi).animate(
-      CurvedAnimation(parent: _flipController, curve: Curves.easeInOutBack),
-    );
-    BankService().ensureVirtualCard();
+  String _txt(bool isEn, String km, String en) => isEn ? en : km;
+
+  String _buildCardNumber(String accountNumber, String network) {
+    final digits = accountNumber.replaceAll(RegExp(r'\D'), '');
+    final padded = digits.padRight(12, '8').substring(0, 12);
+    final prefix = network == 'MASTERCARD' ? '5412' : '4532';
+    final full = '$prefix$padded';
+    return '${full.substring(0, 4)} ${full.substring(4, 8)} ${full.substring(8, 12)} ${full.substring(12, 16)}';
+  }
+
+  String _maskCardNumber(String formatted) {
+    final parts = formatted.split(' ');
+    if (parts.length != 4) return '•••• •••• •••• ••••';
+    return '${parts[0]} •••• •••• ${parts[3]}';
+  }
+
+  String _buildCvv(String accountNumber) {
+    final digits = accountNumber.replaceAll(RegExp(r'\D'), '');
+    if (digits.length >= 3) {
+      return digits.substring(digits.length - 3);
+    }
+    return '749';
+  }
+
+  void _showError(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(msg), backgroundColor: Colors.red));
+  }
+
+  Future<void> _toggleFreeze(String uid, bool currentFrozen, bool isEn) async {
+    try {
+      await FirebaseFirestore.instance.collection('users').doc(uid).set({
+        'virtualCardFrozen': !currentFrozen,
+      }, SetOptions(merge: true));
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            !currentFrozen
+                ? _txt(
+                    isEn,
+                    'បានបង្កកកាតនិម្មិតរួចរាល់!',
+                    'Virtual card frozen!',
+                  )
+                : _txt(
+                    isEn,
+                    'បានបើកដំណើរការកាតឡើងវិញ!',
+                    'Virtual card unfrozen!',
+                  ),
+          ),
+          backgroundColor: !currentFrozen ? Colors.orange : Colors.green,
+        ),
+      );
+    } catch (e) {
+      _showError('${_txt(isEn, 'មានបញ្ហា៖', 'Error:')} $e');
+    }
+  }
+
+  Future<void> _payOnline(String uid, bool isFrozen) async {
+    final isEn = AppSettings.isEnglish;
+    if (isFrozen) {
+      _showError(
+        _txt(
+          isEn,
+          'កាតរបស់អ្នកកំពុងត្រូវបានបង្កក សូមបើកដំណើរការវិញជាមុនសិន',
+          'Your card is frozen. Unfreeze it first to pay.',
+        ),
+      );
+      return;
+    }
+
+    final merchant = _merchantController.text.trim();
+    final amount = double.tryParse(_amountController.text.trim());
+    final pin = _pinController.text.trim();
+
+    if (merchant.isEmpty) {
+      _showError(
+        _txt(
+          isEn,
+          'សូមបញ្ចូលឈ្មោះហាង ឬសេវាអនឡាញ',
+          'Please enter merchant or service name',
+        ),
+      );
+      return;
+    }
+    if (amount == null || amount <= 0) {
+      _showError(
+        _txt(
+          isEn,
+          'សូមបញ្ចូលចំនួនទឹកប្រាក់ធំជាង 0',
+          'Please enter an amount greater than 0',
+        ),
+      );
+      return;
+    }
+    if (pin.length != 4) {
+      _showError(
+        _txt(
+          isEn,
+          'សូមបញ្ចូល PIN ឱ្យគ្រប់ 4 ខ្ទង់',
+          'Please enter your 4-digit PIN',
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isSubmitting = true);
+    try {
+      final db = FirebaseFirestore.instance;
+      final userRef = db.collection('users').doc(uid);
+      final txRef = db.collection('transactions').doc();
+      Map<String, dynamic> receiptTx = {};
+
+      await db.runTransaction((transaction) async {
+        final snap = await transaction.get(userRef);
+        if (!snap.exists) {
+          throw Exception(_txt(isEn, 'រកមិនឃើញគណនីទេ', 'Account not found'));
+        }
+        final data = snap.data()!;
+        final savedPin = (data['pin'] ?? '').toString();
+        if (savedPin != pin) {
+          throw Exception(
+            _txt(isEn, 'លេខ PIN មិនត្រឹមត្រូវទេ', 'Incorrect PIN'),
+          );
+        }
+
+        final bal = ((data['balance'] ?? 0) as num).toDouble();
+        if (bal < amount) {
+          throw Exception(
+            _txt(
+              isEn,
+              'សមតុល្យ USD មិនគ្រប់គ្រាន់ទេ',
+              'Insufficient USD balance',
+            ),
+          );
+        }
+
+        transaction.update(userRef, {'balance': bal - amount});
+
+        final txPayload = {
+          'type': 'card_payment',
+          'currency': 'USD',
+          'amount': amount,
+          'senderId': uid,
+          'senderName': (data['fullName'] ?? '').toString(),
+          'senderAccount': (data['accountNumber'] ?? '').toString(),
+          'receiverName': merchant,
+          'participants': [uid],
+          'note': _txt(
+            isEn,
+            'ទូទាត់អនឡាញតាមកាតនិម្មិត • $merchant',
+            'Online Card Payment • $merchant',
+          ),
+          'timestamp': FieldValue.serverTimestamp(),
+        };
+
+        transaction.set(txRef, txPayload);
+        receiptTx = {...txPayload, 'timestamp': Timestamp.now()};
+      });
+
+      if (!mounted) return;
+      _merchantController.clear();
+      _amountController.clear();
+      _pinController.clear();
+
+      final viewReceipt = await showSuccessOverlay(
+        context,
+        title: _txt(isEn, 'ទូទាត់តាមកាតបានជោគជ័យ!', 'Card Payment Successful!'),
+        amountText: '\$${amount.toStringAsFixed(2)}',
+        subtitle: merchant,
+        accentColor: const Color(0xFF3B82F6),
+      );
+
+      if (!mounted) return;
+      if (viewReceipt) {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) =>
+                ReceiptScreen(txId: txRef.id, tx: receiptTx, currentUid: uid),
+          ),
+        );
+      }
+    } catch (e) {
+      _showError(e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
   }
 
   @override
   void dispose() {
-    _flipController.dispose();
+    _merchantController.dispose();
+    _amountController.dispose();
+    _pinController.dispose();
     super.dispose();
-  }
-
-  void _flipCard() {
-    if (_isFront) {
-      _flipController.forward();
-    } else {
-      _flipController.reverse();
-    }
-    setState(() => _isFront = !_isFront);
-  }
-
-  String _formatCardNumber(String number, bool reveal) {
-    final clean = number.replaceAll(RegExp(r'[^0-9]'), '');
-    if (clean.length < 16) return clean;
-    if (!reveal) {
-      return '${clean.substring(0, 4)}   ••••   ••••   ${clean.substring(12, 16)}';
-    }
-    return '${clean.substring(0, 4)}   ${clean.substring(4, 8)}   ${clean.substring(8, 12)}   ${clean.substring(12, 16)}';
-  }
-
-  Future<void> _toggleRevealDetails() async {
-    if (_showSensitive) {
-      setState(() => _showSensitive = false);
-      return;
-    }
-
-    final pinController = TextEditingController();
-    final enteredPin = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: const Text('ផ្ទៀងផ្ទាត់ PIN 4 ខ្ទង់'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'សូមបញ្ចូលលេខសម្ងាត់ PIN ដើម្បីបង្ហាញលេខកាត និងលេខ CVV',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: pinController,
-                obscureText: true,
-                keyboardType: TextInputType.number,
-                maxLength: 4,
-                autofocus: true,
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 22, letterSpacing: 12),
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: const InputDecoration(
-                  labelText: 'បញ្ចូល PIN 4 ខ្ទង់',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('បោះបង់'),
-            ),
-            FilledButton(
-              onPressed: () {
-                Navigator.pop(dialogContext, pinController.text.trim());
-              },
-              child: const Text('បញ្ជាក់'),
-            ),
-          ],
-        );
-      },
-    );
-
-    if (enteredPin == null || enteredPin.isEmpty) return;
-
-    try {
-      await BankService().verifyUserPin(enteredPin);
-      if (mounted) {
-        setState(() => _showSensitive = true);
-      }
-    } catch (e) {
-      _showMessage(e.toString().replaceFirst('Exception: ', ''), isError: true);
-    }
-  }
-
-  Future<void> _handleToggleFreeze(bool freeze) async {
-    setState(() => _isBusy = true);
-    try {
-      await BankService().toggleCardFreeze(freeze);
-      _showMessage(
-        freeze
-            ? 'បានចាក់សោកាតបណ្តោះអាសន្ន (Frozen) រួចរាល់'
-            : 'បានបើកដំណើរការកាតឡើងវិញ (Active) រួចរាល់',
-      );
-    } catch (e) {
-      _showMessage(e.toString().replaceFirst('Exception: ', ''), isError: true);
-    } finally {
-      if (mounted) setState(() => _isBusy = false);
-    }
-  }
-
-  Future<void> _handleSwitchBrand(String currentBrand) async {
-    final nextBrand = currentBrand == 'VISA' ? 'MASTERCARD' : 'VISA';
-    setState(() {
-      _isBusy = true;
-      _showSensitive = false;
-    });
-    try {
-      await BankService().switchCardBrand(nextBrand);
-      _showMessage('បានប្តូរទៅកាត $nextBrand ថ្មីរួចរាល់!');
-    } catch (e) {
-      _showMessage(e.toString().replaceFirst('Exception: ', ''), isError: true);
-    } finally {
-      if (mounted) setState(() => _isBusy = false);
-    }
-  }
-
-  Future<void> _showTestOnlinePaymentDialog(bool isFrozen) async {
-    if (isFrozen) {
-      _showMessage(
-        'កាតកំពុងត្រូវបានចាក់សោ (Frozen)! សូមចុច Unfreeze Card ជាមុនសិន',
-        isError: true,
-      );
-      return;
-    }
-
-    final merchantController = TextEditingController(text: 'Amazon Online');
-    final amountController = TextEditingController(text: '15');
-    final pinController = TextEditingController();
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: const Text('សាកល្បងទូទាត់អនឡាញ'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: merchantController,
-                decoration: const InputDecoration(
-                  labelText: 'ឈ្មោះហាង / គេហទំព័រ',
-                  prefixIcon: Icon(Icons.shopping_bag_outlined),
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: amountController,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(
-                  labelText: 'ចំនួនទឹកប្រាក់ (\$)',
-                  prefixIcon: Icon(Icons.attach_money),
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: pinController,
-                obscureText: true,
-                keyboardType: TextInputType.number,
-                maxLength: 4,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: const InputDecoration(
-                  labelText: 'បញ្ចូល PIN 4 ខ្ទង់',
-                  prefixIcon: Icon(Icons.pin),
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('បោះបង់'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('ទូទាត់ឥឡូវនេះ'),
-            ),
-          ],
-        );
-      },
-    );
-
-    if (confirmed != true) return;
-
-    final merchant = merchantController.text.trim();
-    final amount = double.tryParse(amountController.text.trim()) ?? 0;
-    final pin = pinController.text.trim();
-
-    if (merchant.isEmpty || amount <= 0 || pin.length != 4) {
-      _showMessage(
-        'សូមបំពេញឈ្មោះហាង ចំនួនទឹកប្រាក់ និង PIN 4 ខ្ទង់ឱ្យគ្រប់',
-        isError: true,
-      );
-      return;
-    }
-
-    setState(() => _isBusy = true);
-    try {
-      final result = await BankService().payWithVirtualCard(
-        merchant: merchant,
-        amount: amount,
-        pin: pin,
-      );
-      if (mounted) {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => ReceiptScreen(
-              txId: result['txId'].toString(),
-              tx: Map<String, dynamic>.from(result['tx']),
-              currentUid: result['uid'].toString(),
-            ),
-          ),
-        );
-      }
-    } catch (e) {
-      _showMessage(e.toString().replaceFirst('Exception: ', ''), isError: true);
-    } finally {
-      if (mounted) setState(() => _isBusy = false);
-    }
-  }
-
-  void _showMessage(String msg, {bool isError = false}) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        backgroundColor: isError ? Colors.red : Colors.green,
-      ),
-    );
-  }
-
-  Widget _buildCardFront({
-    required String fullName,
-    required String cardNumber,
-    required String expiry,
-    required String brand,
-    required bool isFrozen,
-  }) {
-    final gradientColors = isFrozen
-        ? [const Color(0xFF334155), const Color(0xFF475569)]
-        : brand == 'MASTERCARD'
-        ? [
-            const Color(0xFF1E1B4B),
-            const Color(0xFF7F1D1D),
-            const Color(0xFFB91C1C),
-          ]
-        : [
-            const Color(0xFF0A192F),
-            const Color(0xFF004E89),
-            const Color(0xFF0088CC),
-          ];
-
-    return Container(
-      height: 215,
-      width: double.infinity,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: gradientColors,
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(22),
-        boxShadow: [
-          BoxShadow(
-            color: gradientColors.first.withValues(alpha: 0.35),
-            blurRadius: 18,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(22),
-        child: Stack(
-          children: [
-            Positioned(
-              right: -35,
-              top: -35,
-              child: Container(
-                width: 150,
-                height: 150,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.white.withValues(alpha: 0.08),
-                ),
-              ),
-            ),
-            Positioned(
-              left: -25,
-              bottom: -45,
-              child: Container(
-                width: 130,
-                height: 130,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.white.withValues(alpha: 0.06),
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(22),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  // ជួរលើ៖ ឈ្មោះធនាគារ + Logo VISA / Mastercard
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'MY BANK VIRTUAL',
-                        style: TextStyle(
-                          color: Colors.white70,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 1.5,
-                        ),
-                      ),
-                      if (brand == 'MASTERCARD')
-                        Row(
-                          children: [
-                            Container(
-                              width: 24,
-                              height: 24,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFFEB001B),
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            Transform.translate(
-                              offset: const Offset(-8, 0),
-                              child: Container(
-                                width: 24,
-                                height: 24,
-                                decoration: BoxDecoration(
-                                  color: const Color(
-                                    0xFFF79E1B,
-                                  ).withValues(alpha: 0.9),
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                            ),
-                          ],
-                        )
-                      else
-                        const Text(
-                          'VISA',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w900,
-                            fontStyle: FontStyle.italic,
-                            letterSpacing: 1.5,
-                          ),
-                        ),
-                    ],
-                  ),
-
-                  // ឈីបមាស EMV + Contactless
-                  Row(
-                    children: [
-                      Container(
-                        width: 44,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [Color(0xFFFDE68A), Color(0xFFD97706)],
-                          ),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: const Icon(
-                          Icons.memory,
-                          color: Color(0xFF78350F),
-                          size: 22,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      const Icon(
-                        Icons.contactless_outlined,
-                        color: Colors.white70,
-                        size: 26,
-                      ),
-                    ],
-                  ),
-
-                  // លេខកាត 16 ខ្ទង់
-                  Text(
-                    _formatCardNumber(cardNumber, _showSensitive),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 19,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 1.4,
-                    ),
-                  ),
-
-                  // ជួរក្រោម៖ ឈ្មោះម្ចាស់កាត + ថ្ងៃផុតកំណត់
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'CARD HOLDER',
-                              style: TextStyle(
-                                color: Colors.white60,
-                                fontSize: 9,
-                                letterSpacing: 1,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              fullName.toUpperCase(),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: 1,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          const Text(
-                            'VALID THRU',
-                            style: TextStyle(
-                              color: Colors.white60,
-                              fontSize: 9,
-                              letterSpacing: 1,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            expiry,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-
-            // ផ្ទាំងបង្ហាញពេលកាតត្រូវបានចាក់សោ (Frozen)
-            if (isFrozen)
-              Container(
-                color: Colors.black.withValues(alpha: 0.45),
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.red.shade700,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.ac_unit, color: Colors.white, size: 18),
-                        SizedBox(width: 6),
-                        Text(
-                          'កាតត្រូវបានចាក់សោ (FROZEN)',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCardBack({
-    required String cardNumber,
-    required String cvv,
-    required String brand,
-    required bool isFrozen,
-  }) {
-    final gradientColors = isFrozen
-        ? [const Color(0xFF334155), const Color(0xFF475569)]
-        : brand == 'MASTERCARD'
-        ? [const Color(0xFF1E1B4B), const Color(0xFF7F1D1D)]
-        : [const Color(0xFF0A192F), const Color(0xFF004E89)];
-
-    return Container(
-      height: 215,
-      width: double.infinity,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: gradientColors,
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(22),
-        boxShadow: [
-          BoxShadow(
-            color: gradientColors.first.withValues(alpha: 0.35),
-            blurRadius: 18,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const SizedBox(height: 22),
-          // ឆ្នូតម៉ាញេទិកខ្មៅខាងក្រោយកាត
-          Container(height: 42, width: double.infinity, color: Colors.black87),
-          const SizedBox(height: 18),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 22),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'AUTHORIZED SIGNATURE / CVV',
-                  style: TextStyle(
-                    color: Colors.white70,
-                    fontSize: 10,
-                    letterSpacing: 1,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Container(
-                        height: 38,
-                        alignment: Alignment.centerLeft,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.85),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          _formatCardNumber(cardNumber, _showSensitive),
-                          style: const TextStyle(
-                            color: Colors.black87,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Container(
-                      width: 68,
-                      height: 38,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        _showSensitive ? cvv : '•••',
-                        style: const TextStyle(
-                          color: Colors.black,
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          fontStyle: FontStyle.italic,
-                          letterSpacing: 2,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                const Text(
-                  'ប្រើសម្រាប់ទូទាត់ទំនិញ និងសេវាកម្មអនឡាញទូទាំងពិភពលោក។ សូមរក្សាលេខ CVV ជាការសម្ងាត់។',
-                  style: TextStyle(color: Colors.white70, fontSize: 11),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final uid = FirebaseAuth.instance.currentUser!.uid;
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+
+    final isEn = AppLanguageScope.of(context) == 'en';
+    final cardColor =
+        Theme.of(context).cardTheme.color ??
+        Theme.of(context).colorScheme.surface;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('កាតធនាគារនិម្មិត (Virtual Card)')),
+      appBar: AppBar(
+        title: Text(_txt(isEn, 'កាតនិម្មិត (Virtual Card)', 'Virtual Card')),
+      ),
       body: StreamBuilder<DocumentSnapshot>(
         stream: FirebaseFirestore.instance
             .collection('users')
@@ -660,219 +251,388 @@ class _VirtualCardScreenState extends State<VirtualCardScreen>
           }
 
           final data = snapshot.data!.data() as Map<String, dynamic>;
-          final fullName = (data['fullName'] ?? '').toString();
-          final cardNumber = (data['cardNumber'] ?? '').toString();
-          final expiry = (data['cardExpiry'] ?? '11/30').toString();
-          final cvv = (data['cardCvv'] ?? '000').toString();
-          final brand = (data['cardBrand'] ?? 'VISA').toString();
-          final isFrozen = data['cardFrozen'] == true;
+          final fullName = (data['fullName'] ?? 'MY BANK USER').toString();
+          final accountNumber = (data['accountNumber'] ?? '000000000')
+              .toString();
           final balanceUsd = ((data['balance'] ?? 0) as num).toDouble();
+          final cardThemeId = (data['cardThemeId'] ?? 'visa').toString();
+          final isFrozen = data['virtualCardFrozen'] == true;
+          final theme = BankCardThemes.findById(cardThemeId);
 
-          if (cardNumber.isEmpty) {
-            return const Center(child: CircularProgressIndicator());
-          }
+          final fullCardNum = _buildCardNumber(accountNumber, theme.network);
+          final displayCardNum = _showCardDetails
+              ? fullCardNum
+              : _maskCardNumber(fullCardNum);
+          final cvv = _showCardDetails ? _buildCvv(accountNumber) : '•••';
 
           return SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
+                constraints: const BoxConstraints(maxWidth: 460),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // កាតឌីជីថល 3D អាចចុចបង្វិលបាន
-                    GestureDetector(
-                      onTap: _flipCard,
-                      child: AnimatedBuilder(
-                        animation: _flipAnimation,
-                        builder: (context, child) {
-                          final angle = _flipAnimation.value;
-                          final showFront = angle <= pi / 2;
-
-                          return Transform(
-                            alignment: Alignment.center,
-                            transform: Matrix4.identity()
-                              ..setEntry(3, 2, 0.001)
-                              ..rotateY(angle),
-                            child: showFront
-                                ? _buildCardFront(
-                                    fullName: fullName,
-                                    cardNumber: cardNumber,
-                                    expiry: expiry,
-                                    brand: brand,
-                                    isFrozen: isFrozen,
-                                  )
-                                : Transform(
-                                    alignment: Alignment.center,
-                                    transform: Matrix4.identity()..rotateY(pi),
-                                    child: _buildCardBack(
-                                      cardNumber: cardNumber,
-                                      cvv: cvv,
-                                      brand: brand,
-                                      isFrozen: isFrozen,
-                                    ),
-                                  ),
-                          );
-                        },
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Center(
-                      child: TextButton.icon(
-                        onPressed: _flipCard,
-                        icon: const Icon(Icons.flip_camera_android, size: 18),
-                        label: Text(
-                          _isFront
-                              ? 'ចុចលើកាត ឬទីនេះដើម្បីបង្វិលមើលខ្នងកាត (CVV)'
-                              : 'បង្វិលត្រឡប់ទៅផ្ទៃខាងមុខកាត',
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-
-                    // ប៊ូតុងបង្ហាញ/លាក់ លេខកាត & CVV និង Copy លេខកាត
-                    Row(
-                      children: [
-                        Expanded(
-                          child: FilledButton.icon(
-                            onPressed: _toggleRevealDetails,
-                            icon: Icon(
-                              _showSensitive
-                                  ? Icons.visibility_off
-                                  : Icons.visibility,
-                            ),
-                            style: FilledButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 14),
-                            ),
-                            label: Text(
-                              _showSensitive
-                                  ? 'លាក់លេខកាត / CVV'
-                                  : 'មើលលេខកាត / CVV',
-                            ),
-                          ),
-                        ),
-                        if (_showSensitive) ...[
-                          const SizedBox(width: 10),
-                          OutlinedButton.icon(
-                            onPressed: () {
-                              Clipboard.setData(
-                                ClipboardData(text: cardNumber),
-                              );
-                              _showMessage('បានចម្លងលេខកាត 16 ខ្ទង់រួចរាល់!');
-                            },
-                            icon: const Icon(Icons.copy),
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 14,
-                                horizontal: 14,
-                              ),
-                            ),
-                            label: const Text('Copy'),
-                          ),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-
-                    // ផ្ទាំងគ្រប់គ្រងសុវត្ថិភាពកាត (Freeze / Unfreeze)
+                    // រូបកាតនិម្មិត 3D
                     Container(
+                      padding: const EdgeInsets.all(20),
                       decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(18),
+                        gradient: LinearGradient(
+                          colors: isFrozen
+                              ? const [Color(0xFF475569), Color(0xFF64748B)]
+                              : theme.colors,
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        borderRadius: BorderRadius.circular(22),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.04),
-                            blurRadius: 10,
-                            offset: const Offset(0, 4),
+                            color: (isFrozen ? Colors.grey : theme.accentColor)
+                                .withValues(alpha: 0.35),
+                            blurRadius: 16,
+                            offset: const Offset(0, 8),
                           ),
                         ],
                       ),
                       child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          SwitchListTile(
-                            secondary: CircleAvatar(
-                              backgroundColor: isFrozen
-                                  ? Colors.red.withValues(alpha: 0.12)
-                                  : Colors.green.withValues(alpha: 0.12),
-                              child: Icon(
-                                isFrozen ? Icons.lock : Icons.lock_open,
-                                color: isFrozen ? Colors.red : Colors.green,
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                theme.tierLabel,
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 1.4,
+                                ),
                               ),
-                            ),
-                            title: Text(
-                              isFrozen
-                                  ? 'កាតត្រូវបានចាក់សោ (Frozen)'
-                                  : 'កាតកំពុងដំណើរការ (Active)',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 15,
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isFrozen
+                                      ? Colors.orange.withValues(alpha: 0.9)
+                                      : Colors.green.withValues(alpha: 0.85),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Text(
+                                  isFrozen
+                                      ? _txt(isEn, 'បានបង្កក', 'FROZEN')
+                                      : _txt(isEn, 'សកម្ម', 'ACTIVE'),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
                               ),
-                            ),
-                            subtitle: Text(
-                              isFrozen
-                                  ? 'បិទរាល់ការទូទាត់អនឡាញជាបណ្តោះអាសន្ន'
-                                  : 'បើកសិទ្ធិសម្រាប់ទូទាត់អនឡាញ (សមតុល្យ \$${balanceUsd.toStringAsFixed(2)})',
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            value: isFrozen,
-                            onChanged: _isBusy ? null : _handleToggleFreeze,
+                            ],
                           ),
-                          const Divider(height: 1),
-                          ListTile(
-                            leading: CircleAvatar(
-                              backgroundColor: const Color(
-                                0xFF005B96,
-                              ).withValues(alpha: 0.1),
-                              child: const Icon(
-                                Icons.credit_card,
-                                color: Color(0xFF005B96),
-                              ),
-                            ),
-                            title: Text(
-                              'ប្តូរទៅកាត ${brand == 'VISA' ? 'Mastercard' : 'VISA'}',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                                fontSize: 14,
-                              ),
-                            ),
-                            subtitle: const Text(
-                              'បង្កើតលេខកាតនិម្មិតថ្មីភ្លាមៗ',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: _isBusy
-                                ? null
-                                : () => _handleSwitchBrand(brand),
+                          const SizedBox(height: 18),
+                          const Icon(
+                            Icons.memory_rounded,
+                            color: Colors.amberAccent,
+                            size: 32,
                           ),
-                          const Divider(height: 1),
-                          ListTile(
-                            leading: CircleAvatar(
-                              backgroundColor: Colors.orange.withValues(
-                                alpha: 0.12,
-                              ),
-                              child: const Icon(
-                                Icons.shopping_cart_checkout,
-                                color: Colors.orange,
-                              ),
+                          const SizedBox(height: 14),
+                          Text(
+                            displayCardNum,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 1.8,
                             ),
-                            title: const Text(
-                              'សាកល្បងទូទាត់អនឡាញ (Test Card Pay)',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w600,
-                                fontSize: 14,
+                          ),
+                          const SizedBox(height: 18),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _txt(isEn, 'ម្ចាស់កាត', 'CARD HOLDER'),
+                                    style: const TextStyle(
+                                      color: Colors.white60,
+                                      fontSize: 9.5,
+                                    ),
+                                  ),
+                                  Text(
+                                    fullName.toUpperCase(),
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                            subtitle: const Text(
-                              'តេស្តកាត់ប្រាក់តាមកាតនិម្មិត និងពិនិត្យមុខងារ Freeze',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: _isBusy
-                                ? null
-                                : () => _showTestOnlinePaymentDialog(isFrozen),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _txt(isEn, 'ផុតកំណត់', 'EXPIRES'),
+                                    style: const TextStyle(
+                                      color: Colors.white60,
+                                      fontSize: 9.5,
+                                    ),
+                                  ),
+                                  const Text(
+                                    '12/29',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'CVV',
+                                    style: TextStyle(
+                                      color: Colors.white60,
+                                      fontSize: 9.5,
+                                    ),
+                                  ),
+                                  Text(
+                                    cvv,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              CardNetworkLogo(
+                                network: theme.network,
+                                scale: 0.9,
+                              ),
+                            ],
                           ),
                         ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // ប៊ូតុងគ្រប់គ្រងកាតទាំង 3
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: cardColor,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                            ),
+                            onPressed: () {
+                              setState(
+                                () => _showCardDetails = !_showCardDetails,
+                              );
+                            },
+                            icon: Icon(
+                              _showCardDetails
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                              size: 18,
+                            ),
+                            label: Text(
+                              _showCardDetails
+                                  ? _txt(isEn, 'លាក់លេខ', 'Hide')
+                                  : _txt(isEn, 'មើលលេខ', 'Show'),
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: cardColor,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                            ),
+                            onPressed: () => _toggleFreeze(uid, isFrozen, isEn),
+                            icon: Icon(
+                              isFrozen
+                                  ? Icons.lock_open_rounded
+                                  : Icons.ac_unit_rounded,
+                              size: 18,
+                              color: isFrozen ? Colors.green : Colors.orange,
+                            ),
+                            label: Text(
+                              isFrozen
+                                  ? _txt(isEn, 'បើកកាត', 'Unfreeze')
+                                  : _txt(isEn, 'បង្កកកាត', 'Freeze'),
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: cardColor,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                            ),
+                            onPressed: () => showCardThemePicker(
+                              context,
+                              currentThemeId: theme.id,
+                            ),
+                            icon: const Icon(Icons.credit_card, size: 18),
+                            label: Text(
+                              _txt(isEn, 'ប្តូរកាត', 'Switch'),
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+
+                    // ផ្ទាំងសាកល្បងទូទាត់អនឡាញតាមកាត
+                    Card(
+                      color: cardColor,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  _txt(
+                                    isEn,
+                                    'ទូទាត់អនឡាញ (Online Pay)',
+                                    'Online Card Payment',
+                                  ),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 15,
+                                  ),
+                                ),
+                                Text(
+                                  'USD: \$${balanceUsd.toStringAsFixed(2)}',
+                                  style: const TextStyle(
+                                    color: Color(0xFF0077B6),
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              children: ['Netflix', 'Spotify', 'Amazon', 'Grab']
+                                  .map(
+                                    (m) => ActionChip(
+                                      label: Text(m),
+                                      onPressed: () =>
+                                          _merchantController.text = m,
+                                    ),
+                                  )
+                                  .toList(),
+                            ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: _merchantController,
+                              decoration: InputDecoration(
+                                labelText: _txt(
+                                  isEn,
+                                  'ឈ្មោះហាង ឬសេវាអនឡាញ',
+                                  'Merchant / Service Name',
+                                ),
+                                prefixIcon: const Icon(
+                                  Icons.shopping_bag_outlined,
+                                ),
+                                border: const OutlineInputBorder(),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: _amountController,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              decoration: InputDecoration(
+                                labelText: _txt(
+                                  isEn,
+                                  'ចំនួនទឹកប្រាក់ (USD)',
+                                  'Amount (USD)',
+                                ),
+                                hintText: '9.99',
+                                prefixIcon: const Icon(
+                                  Icons.attach_money_rounded,
+                                ),
+                                border: const OutlineInputBorder(),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: _pinController,
+                              obscureText: true,
+                              keyboardType: TextInputType.number,
+                              maxLength: 4,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                              ],
+                              decoration: InputDecoration(
+                                labelText: _txt(
+                                  isEn,
+                                  'បញ្ចូល PIN 4 ខ្ទង់ដើម្បីបញ្ជាក់',
+                                  'Enter 4-digit PIN to confirm',
+                                ),
+                                prefixIcon: const Icon(Icons.pin_outlined),
+                                border: const OutlineInputBorder(),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            FilledButton.icon(
+                              onPressed: _isSubmitting
+                                  ? null
+                                  : () => _payOnline(uid, isFrozen),
+                              style: FilledButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 14,
+                                ),
+                              ),
+                              icon: _isSubmitting
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Icon(Icons.payment_rounded),
+                              label: Text(
+                                _txt(
+                                  isEn,
+                                  'ទូទាត់ឥឡូវនេះ',
+                                  'Pay with Virtual Card',
+                                ),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ],
