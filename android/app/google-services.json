@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "191068010547",
+    "project_id": "my-bank-app-600ec",
+    "storage_bucket": "my-bank-app-600ec.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:191068010547:android:81daaa09cf542ceb7b4b46",
+        "android_client_info": {
+          "package_name": "com.example.bank_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDpRHmHKVVrf7PvAmkl-vNI8Ue3Qn7uOfI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

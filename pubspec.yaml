@@ -1,0 +1,45 @@
+name: bank_app
+description: "A new Flutter project."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.11.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  firebase_core: ^5.1.0
+  firebase_auth: ^7.0.1
+  cloud_firestore: ^7.1.0
+  qr_flutter: ^4.1.0
+  mobile_scanner: ^7.5.0
+  image_picker: ^1.2.4
+  local_auth: ^3.0.2
+  share_plus: ^13.3.1
+  path_provider: ^2.1.6
+  pdf: ^3.12.0
+  gal: ^3.0.1
+  device_info_plus: ^13.3.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  flutter_launcher_icons: ^0.14.4
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icon/app_icon.png
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/icon/app_icon.png"
+  adaptive_icon_background: "#003566"
+  adaptive_icon_foreground: "assets/icon/app_icon.png"
+
+dependency_overrides:
+  image: ">=4.5.0 <4.6.0"
