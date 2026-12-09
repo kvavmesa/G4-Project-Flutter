@@ -47,3 +47,8 @@ app.*.map.json
 bank-admin-web/node_modules/
 bank-admin-web/dist/
 bank-admin-web/.env
+interbank-gateway/node_modules/
+interbank-gateway/.env
+interbank-gateway/.env.local
+interbank-gateway/serviceAccountKey.json
+interbank-gateway/.vercel/
