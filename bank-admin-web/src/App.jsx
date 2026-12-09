@@ -6,6 +6,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   increment,
   limit,
   onSnapshot,
@@ -17,6 +18,7 @@ import {
 } from "firebase/firestore";
 import {
   Activity,
+  AlertTriangle,
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
@@ -32,11 +34,14 @@ import {
   Download,
   Eye,
   KeyRound,
+  Landmark,
   Lock,
   LogOut,
   Moon,
   PieChart,
+  PiggyBank,
   PlusCircle,
+  Printer,
   RefreshCw,
   Save,
   Scale,
@@ -51,15 +56,17 @@ import {
   Trash2,
   TrendingUp,
   Unlock,
-  UserCheck,
   Users,
   Wallet,
+  Wifi,
+  WifiOff,
   X,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { auth, db } from "./firebase";
 
 const EMAIL_DOMAIN = "mybank.com";
+const MYBANK_GATEWAY_BASE = "https://interbank-gateway.vercel.app";
 
 const DEFAULT_BANK_CONFIG = {
   usdToKhrBuy: 4050,
@@ -167,12 +174,32 @@ export default function App() {
   const [loginError, setLoginError] = useState("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  // Active Tab: analytics | transactions | interbank | users | announcements | audit | settings
+  // Active Tab: analytics | transactions | interbank | deposits | users | announcements | audit | settings
   const [activeTab, setActiveTab] = useState("analytics");
   const [usersList, setUsersList] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [announcements, setAnnouncements] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
+  const [banksList, setBanksList] = useState([]);
+
+  // Gateway Health & Partner Bank Form state
+  const [gatewayHealth, setGatewayHealth] = useState({
+    status: "unknown", // unknown | checking | online | offline
+    latencyMs: null,
+    checkedAt: null,
+    error: "",
+  });
+  const [showAddBankForm, setShowAddBankForm] = useState(false);
+  const [bankFormCode, setBankFormCode] = useState("");
+  const [bankFormNameEn, setBankFormNameEn] = useState("");
+  const [bankFormNameKh, setBankFormNameKh] = useState("");
+  const [bankFormKhqrGui, setBankFormKhqrGui] = useState("");
+  const [bankFormGatewayUrl, setBankFormGatewayUrl] = useState("");
+  const [isSavingBank, setIsSavingBank] = useState(false);
+
+  // Fixed Deposits Portfolio state
+  const [fixedDeposits, setFixedDeposits] = useState([]);
+  const [loadingDeposits, setLoadingDeposits] = useState(false);
 
   // Bank Settings (Firestore: settings/bank_config)
   const [bankConfig, setBankConfig] = useState(DEFAULT_BANK_CONFIG);
@@ -187,6 +214,7 @@ export default function App() {
 
   // Filters & Search
   const [userSearch, setUserSearch] = useState("");
+  const [userStatusFilter, setUserStatusFilter] = useState("ALL"); // ALL | UNVERIFIED | VERIFIED | FROZEN | SUSPENDED
   const [txCurrencyFilter, setTxCurrencyFilter] = useState("ALL");
   const [txTypeFilter, setTxTypeFilter] = useState("ALL");
   const [txDateFrom, setTxDateFrom] = useState("");
@@ -220,6 +248,35 @@ export default function App() {
   const [bodyEn, setBodyEn] = useState("");
   const [isPublishing, setIsPublishing] = useState(false);
   const [statusBanner, setStatusBanner] = useState("");
+  const [dialogState, setDialogState] = useState(null);
+  const [isDialogBusy, setIsDialogBusy] = useState(false);
+
+  function showNoticeDialog(message, title = "ការជូនដំណឹង") {
+    setDialogState({
+      mode: "alert",
+      title,
+      message,
+      tone: "warning",
+      confirmLabel: "យល់ព្រម",
+    });
+  }
+
+  function showConfirmDialog({
+    title,
+    message,
+    tone = "danger",
+    confirmLabel = "បញ្ជាក់",
+    onConfirm,
+  }) {
+    setDialogState({
+      mode: "confirm",
+      title,
+      message,
+      tone,
+      confirmLabel,
+      onConfirm,
+    });
+  }
 
   // Sync Dark Mode class to document.body
   useEffect(() => {
@@ -258,6 +315,70 @@ export default function App() {
   // Refresh timestamp for Inter-Bank Hub (data streams live from Firestore)
   const fetchInterbankClearing = useCallback(() => {
     setLastInterbankSync(new Date());
+  }, []);
+
+  // Ping MYBANK live interbank gateway health
+  const checkGatewayHealth = useCallback(async () => {
+    setGatewayHealth((prev) => ({ ...prev, status: "checking", error: "" }));
+    const started = performance.now();
+    try {
+      const res = await fetch(`${MYBANK_GATEWAY_BASE}/health`);
+      const latencyMs = Math.round(performance.now() - started);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await res.json();
+      setGatewayHealth({
+        status: "online",
+        latencyMs,
+        checkedAt: new Date(),
+        error: "",
+      });
+    } catch (err) {
+      setGatewayHealth({
+        status: "offline",
+        latencyMs: null,
+        checkedAt: new Date(),
+        error: err?.message || "Unreachable",
+      });
+    }
+  }, []);
+
+  // Load Fixed Deposits across all users
+  const loadFixedDeposits = useCallback(async (usersSnapshotList) => {
+    const sourceUsers = Array.isArray(usersSnapshotList) ? usersSnapshotList : [];
+    if (sourceUsers.length === 0) {
+      setFixedDeposits([]);
+      return;
+    }
+    setLoadingDeposits(true);
+    try {
+      const results = await Promise.all(
+        sourceUsers.map(async (u) => {
+          try {
+            const fdSnap = await getDocs(
+              collection(db, "users", u.id, "fixed_deposits")
+            );
+            return fdSnap.docs.map((d) => ({
+              id: d.id,
+              userId: u.id,
+              ownerName: u.fullName || u.phone || u.id,
+              accountNumber: u.accountNumber || "-",
+              userRef: u,
+              ...d.data(),
+            }));
+          } catch {
+            return [];
+          }
+        })
+      );
+      const flat = results.flat().sort((a, b) => {
+        const ta = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
+        const tb = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
+        return tb - ta;
+      });
+      setFixedDeposits(flat);
+    } finally {
+      setLoadingDeposits(false);
+    }
   }, []);
 
   // Admin Role Gate
@@ -366,14 +487,35 @@ export default function App() {
       }
     );
 
+    const unsubBanks = onSnapshot(
+      collection(db, "banks"),
+      (snap) => {
+        setBanksList(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      },
+      () => {
+        setBanksList([]);
+      }
+    );
+
     return () => {
       unsubUsers();
       unsubTx();
       unsubAnn();
       unsubAudit();
       unsubSettings();
+      unsubBanks();
     };
   }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    checkGatewayHealth();
+  }, [user, checkGatewayHealth]);
+
+  useEffect(() => {
+    if (!user || activeTab !== "deposits") return;
+    loadFixedDeposits(usersList);
+  }, [user, activeTab, usersList, loadFixedDeposits]);
 
   // Load Login History for selected customer in Detail Modal
   useEffect(() => {
@@ -427,7 +569,15 @@ export default function App() {
     let frozenCards = 0;
     let suspendedUsers = 0;
     let kycCount = 0;
+    let customerCount = 0;
+    let adminCount = 0;
     for (const u of usersList) {
+      const isAdmin = String(u.role || "").toLowerCase() === "admin";
+      if (isAdmin) {
+        adminCount++;
+        continue;
+      }
+      customerCount++;
       totalUsd += Number(u.balance || 0);
       totalKhr += Number(u.balanceKhr || 0);
       if (u.virtualCardFrozen) frozenCards++;
@@ -435,7 +585,8 @@ export default function App() {
       if (u.kycVerified) kycCount++;
     }
     return {
-      totalUsers: usersList.length,
+      totalUsers: customerCount,
+      adminCount,
       totalUsd,
       totalKhr,
       frozenCards,
@@ -734,10 +885,90 @@ export default function App() {
     [filteredUsers]
   );
 
-  const customerUsers = useMemo(
-    () => filteredUsers.filter((u) => String(u.role || "").toLowerCase() !== "admin"),
-    [filteredUsers]
-  );
+  const userFilterCounts = useMemo(() => {
+    const customers = filteredUsers.filter(
+      (u) => String(u.role || "").toLowerCase() !== "admin"
+    );
+    return {
+      all: customers.length,
+      unverified: customers.filter((u) => !u.kycVerified).length,
+      verified: customers.filter((u) => Boolean(u.kycVerified)).length,
+      frozen: customers.filter((u) => Boolean(u.virtualCardFrozen)).length,
+      suspended: customers.filter((u) => Boolean(u.isSuspended)).length,
+    };
+  }, [filteredUsers]);
+
+  const customerUsers = useMemo(() => {
+    const base = filteredUsers.filter(
+      (u) => String(u.role || "").toLowerCase() !== "admin"
+    );
+    if (userStatusFilter === "UNVERIFIED") return base.filter((u) => !u.kycVerified);
+    if (userStatusFilter === "VERIFIED") return base.filter((u) => Boolean(u.kycVerified));
+    if (userStatusFilter === "FROZEN") return base.filter((u) => Boolean(u.virtualCardFrozen));
+    if (userStatusFilter === "SUSPENDED") return base.filter((u) => Boolean(u.isSuspended));
+    return base;
+  }, [filteredUsers, userStatusFilter]);
+
+  const riskSummary = useMemo(() => {
+    const highValueTxs = transactions.filter((tx) => {
+      const cur = String(tx.currency || "USD").toUpperCase();
+      const amt =
+        typeof tx.amount === "number"
+          ? tx.amount
+          : Number(tx.amountMinor || 0) / 100;
+      return (cur === "USD" && amt >= 500) || (cur === "KHR" && amt >= 2000000);
+    });
+    const failedInterbankTxs = interbankList.filter(
+      (tx) => String(tx.status || "").toUpperCase() === "FAILED"
+    );
+    const suspendedAccounts = usersList.filter((u) => Boolean(u.isSuspended));
+    const frozenCardAccounts = usersList.filter((u) => Boolean(u.virtualCardFrozen));
+    return {
+      highValueTxs,
+      failedInterbankTxs,
+      suspendedAccounts,
+      frozenCardAccounts,
+      totalFlags:
+        highValueTxs.length +
+        failedInterbankTxs.length +
+        suspendedAccounts.length,
+    };
+  }, [transactions, interbankList, usersList]);
+
+  const topCustomers = useMemo(() => {
+    const txCountByUid = {};
+    for (const tx of transactions) {
+      const uids = Array.isArray(tx.participants) ? tx.participants : [];
+      for (const uid of uids) {
+        txCountByUid[uid] = (txCountByUid[uid] || 0) + 1;
+      }
+    }
+    return usersList
+      .filter((u) => String(u.role || "").toLowerCase() !== "admin")
+      .map((u) => ({
+        ...u,
+        txCount: txCountByUid[u.id] || 0,
+      }))
+      .sort((a, b) => Number(b.balance || 0) - Number(a.balance || 0))
+      .slice(0, 5);
+  }, [usersList, transactions]);
+
+  const fixedDepositStats = useMemo(() => {
+    let activePrincipal = 0;
+    let expectedInterest = 0;
+    let activeCount = 0;
+    let closedCount = 0;
+    for (const fd of fixedDeposits) {
+      if (String(fd.status || "active") === "active") {
+        activeCount++;
+        activePrincipal += Number(fd.principal || 0);
+        expectedInterest += Number(fd.expectedInterest || 0);
+      } else {
+        closedCount++;
+      }
+    }
+    return { activePrincipal, expectedInterest, activeCount, closedCount };
+  }, [fixedDeposits]);
 
   // Filtered Transactions (Currency + Type + Date Range + Search)
   const filteredTransactions = useMemo(() => {
@@ -899,6 +1130,140 @@ export default function App() {
     setStatusBanner(`បានទាញយកឯកសារ Excel ប្រតិបត្តិការឆ្លងធនាគារចំនួន ${rows.length} ជួររួចរាល់!`);
   }
 
+  function escapeHtml(raw) {
+    return String(raw || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function handlePrintInterbankPdf() {
+    const win = window.open("", "_blank", "width=960,height=720");
+    if (!win) {
+      showNoticeDialog("សូមអនុញ្ញាត Pop-up ក្នុង Browser ដើម្បីបោះពុម្ពរបាយការណ៍ PDF");
+      return;
+    }
+    const nowStr = new Date().toLocaleString("en-GB");
+    const rowsHtml = filteredInterbank
+      .map((item, idx) => {
+        const isOut = String(item.from_bank || "").toUpperCase() === "MYBANK";
+        const isKhr = String(item.currency || "USD").toUpperCase() === "KHR";
+        const amtText = isKhr
+          ? formatKhr(item.amount)
+          : `$${Number(item.amount || 0).toFixed(2)}`;
+        return `<tr>
+          <td>${idx + 1}</td>
+          <td>${escapeHtml(item.tx_ref)}</td>
+          <td>${escapeHtml(item.from_bank)} → ${escapeHtml(item.to_bank)}</td>
+          <td>${escapeHtml(item.sender_name)} (${escapeHtml(item.sender_account)})</td>
+          <td>${escapeHtml(item.to_name || "-")} (${escapeHtml(item.to_account)})</td>
+          <td style="font-weight:700;color:${isOut ? "#dc2626" : "#16a34a"}">${isOut ? "-" : "+"}${escapeHtml(amtText)}</td>
+          <td>${escapeHtml(item.status)}</td>
+          <td>${escapeHtml(formatIsoDate(item.created_at))}</td>
+        </tr>`;
+      })
+      .join("");
+
+    win.document.write(`<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>MYBANK Interbank Settlement Report</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 28px; color: #0f172a; }
+    h1 { margin: 0 0 4px; color: #002e5d; font-size: 20px; }
+    .sub { color: #64748b; font-size: 12px; margin-bottom: 18px; }
+    .kpis { display: flex; gap: 12px; margin-bottom: 18px; }
+    .kpi { flex: 1; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; }
+    .kpi .lbl { font-size: 11px; color: #64748b; }
+    .kpi .val { font-size: 16px; font-weight: 700; margin-top: 2px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid #e2e8f0; padding: 7px 8px; text-align: left; }
+    th { background: #f1f5f9; }
+    @media print { body { padding: 10px; } }
+  </style>
+</head>
+<body>
+  <h1>MY BANK — INTERBANK SETTLEMENT REPORT</h1>
+  <div class="sub">Generated: ${escapeHtml(nowStr)} • Filter: ${escapeHtml(interbankDirFilter)} / ${escapeHtml(interbankStatusFilter)}</div>
+  <div class="kpis">
+    <div class="kpi"><div class="lbl">Outgoing (MYBANK → Partner)</div><div class="val">$${interbankStats.outUsd.toFixed(2)}${interbankStats.outKhr > 0 ? ` + ${escapeHtml(formatKhr(interbankStats.outKhr))}` : ""} (${interbankStats.outCount})</div></div>
+    <div class="kpi"><div class="lbl">Incoming (Partner → MYBANK)</div><div class="val">$${interbankStats.inUsd.toFixed(2)}${interbankStats.inKhr > 0 ? ` + ${escapeHtml(formatKhr(interbankStats.inKhr))}` : ""} (${interbankStats.inCount})</div></div>
+    <div class="kpi"><div class="lbl">Net Settlement (MYBANK)</div><div class="val">${interbankStats.netUsd >= 0 ? "+" : "-"}$${Math.abs(interbankStats.netUsd).toFixed(2)}</div></div>
+  </div>
+  <table>
+    <thead><tr><th>#</th><th>Reference</th><th>Route</th><th>Sender</th><th>Receiver</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead>
+    <tbody>${rowsHtml || '<tr><td colspan="8" style="text-align:center">No transactions</td></tr>'}</tbody>
+  </table>
+  <script>window.onload = () => window.print();</script>
+</body>
+</html>`);
+    win.document.close();
+  }
+
+  async function handleToggleBankActive(bank) {
+    const nextActive = bank.isActive === false;
+    try {
+      await setDoc(
+        doc(db, "banks", bank.code || bank.id),
+        { isActive: nextActive, updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+      await logAdminAction({
+        action: nextActive ? "ENABLE_PARTNER_BANK" : "DISABLE_PARTNER_BANK",
+        targetName: bank.code || bank.id,
+        details: nextActive ? "បើកដំណើរការធនាគារដៃគូ" : "បិទធនាគារដៃគូបណ្តោះអាសន្ន",
+      });
+      setStatusBanner(
+        `${bank.code || bank.id}: ${nextActive ? "បានបើកដំណើរការ" : "បានបិទបណ្តោះអាសន្ន"}`
+      );
+    } catch (err) {
+      showNoticeDialog("មិនអាចកែប្រែស្ថានភាពធនាគារដៃគូបានទេ៖ " + err.message);
+    }
+  }
+
+  async function handleSavePartnerBank(e) {
+    e.preventDefault();
+    const code = bankFormCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (code.length < 3 || code.length > 12) {
+      showNoticeDialog("កូដធនាគារត្រូវមាន 3–12 តួអក្សរ (អក្សរធំ/លេខ)");
+      return;
+    }
+    setIsSavingBank(true);
+    try {
+      await setDoc(
+        doc(db, "banks", code),
+        {
+          code,
+          nameEn: bankFormNameEn.trim() || code,
+          nameKh: bankFormNameKh.trim() || bankFormNameEn.trim() || code,
+          khqrGui: (bankFormKhqrGui.trim() || `${code.toLowerCase()}@khqr`).toLowerCase(),
+          gatewayUrl: bankFormGatewayUrl.trim(),
+          isActive: true,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      await logAdminAction({
+        action: "UPSERT_PARTNER_BANK",
+        targetName: code,
+        details: `GUI=${bankFormKhqrGui.trim() || `${code.toLowerCase()}@khqr`}`,
+      });
+      setBankFormCode("");
+      setBankFormNameEn("");
+      setBankFormNameKh("");
+      setBankFormKhqrGui("");
+      setBankFormGatewayUrl("");
+      setShowAddBankForm(false);
+      setStatusBanner(`បានរក្សាទុកធនាគារដៃគូ ${code} ចូល Firestore រួចរាល់!`);
+    } catch (err) {
+      showNoticeDialog("មិនអាចរក្សាទុកធនាគារដៃគូបានទេ៖ " + err.message);
+    } finally {
+      setIsSavingBank(false);
+    }
+  }
+
   // Export Customers as Excel (.xlsx)
   function handleExportUsersExcel() {
     const headers = [
@@ -1029,35 +1394,38 @@ export default function App() {
     );
   }
 
-  async function handleToggleSuspendAccount(targetUser) {
-    if (targetUser.id === user?.uid) {
-      alert("អ្នកមិនអាចផ្អាកគណនី Admin ខ្លួនឯងបានទេ!");
+  function handleToggleSuspendAccount(targetUser) {
+    if (targetUser.id === user?.uid || String(targetUser.role || "").toLowerCase() === "admin") {
+      showNoticeDialog("មិនអាចផ្អាកគណនី Admin បានទេ!");
       return;
     }
     const nextState = !targetUser.isSuspended;
-    const ok = confirm(
-      nextState
-        ? `តើអ្នកពិតជាចង់ផ្អាកគណនី "${targetUser.fullName}" ទាំងមូលបណ្តោះអាសន្នមែនទេ?\n(អតិថិជននឹងមិនអាចប្រើប្រាស់ ឬផ្ទេរប្រាក់បានទេ)`
-        : `បើកដំណើរការគណនី "${targetUser.fullName}" ឡើងវិញមែនទេ?`
-    );
-    if (!ok) return;
-
-    await updateDoc(doc(db, "users", targetUser.id), {
-      isSuspended: nextState,
+    showConfirmDialog({
+      title: nextState ? "បញ្ជាក់ការផ្អាកគណនី" : "បើកដំណើរការគណនីឡើងវិញ",
+      message: nextState
+        ? `តើអ្នកពិតជាចង់ផ្អាកគណនី "${targetUser.fullName}" ទាំងមូលបណ្តោះអាសន្នមែនទេ? អតិថិជននឹងមិនអាចប្រើប្រាស់ ឬផ្ទេរប្រាក់បានទេ។`
+        : `តើអ្នកចង់បើកដំណើរការគណនី "${targetUser.fullName}" ឡើងវិញមែនទេ?`,
+      tone: nextState ? "danger" : "success",
+      confirmLabel: nextState ? "ផ្អាកគណនី" : "បើកឡើងវិញ",
+      onConfirm: async () => {
+        await updateDoc(doc(db, "users", targetUser.id), {
+          isSuspended: nextState,
+        });
+        await logAdminAction({
+          action: nextState ? "SUSPEND_ACCOUNT" : "UNSUSPEND_ACCOUNT",
+          targetName: targetUser.fullName || targetUser.phone || targetUser.id,
+          targetUid: targetUser.id,
+          details: nextState
+            ? `ផ្អាកគណនីទាំងមូលបណ្តោះអាសន្ន (${targetUser.accountNumber || ""})`
+            : `បើកដំណើរការគណនីឡើងវិញ (${targetUser.accountNumber || ""})`,
+        });
+        setStatusBanner(
+          nextState
+            ? `បានផ្អាកគណនីរបស់ ${targetUser.fullName} បណ្តោះអាសន្នរួចរាល់!`
+            : `បានបើកដំណើរការគណនីរបស់ ${targetUser.fullName} ឡើងវិញរួចរាល់!`
+        );
+      },
     });
-    await logAdminAction({
-      action: nextState ? "SUSPEND_ACCOUNT" : "UNSUSPEND_ACCOUNT",
-      targetName: targetUser.fullName || targetUser.phone || targetUser.id,
-      targetUid: targetUser.id,
-      details: nextState
-        ? `ផ្អាកគណនីទាំងមូលបណ្តោះអាសន្ន (${targetUser.accountNumber || ""})`
-        : `បើកដំណើរការគណនីឡើងវិញ (${targetUser.accountNumber || ""})`,
-    });
-    setStatusBanner(
-      nextState
-        ? `បានផ្អាកគណនីរបស់ ${targetUser.fullName} បណ្តោះអាសន្នរួចរាល់!`
-        : `បានបើកដំណើរការគណនីរបស់ ${targetUser.fullName} ឡើងវិញរួចរាល់!`
-    );
   }
 
   async function handleToggleKycVerified(targetUser) {
@@ -1086,7 +1454,7 @@ export default function App() {
     if (!selectedUser) return;
     const parsed = parseFloat(dailyLimitInput);
     if (isNaN(parsed) || parsed < 0) {
-      alert("សូមបញ្ចូលចំនួនទឹកប្រាក់ត្រឹមត្រូវ (0 = គ្មានកំណត់)");
+      showNoticeDialog("សូមបញ្ចូលចំនួនទឹកប្រាក់ត្រឹមត្រូវ (0 = គ្មានកំណត់)");
       return;
     }
 
@@ -1110,7 +1478,7 @@ export default function App() {
           : `បានកំណត់គណនី ${selectedUser.fullName} ជាគ្មានកម្រិតប្រចាំថ្ងៃ`
       );
     } catch (err) {
-      alert("មិនអាចកែប្រែកម្រិតប្រចាំថ្ងៃបានទេ៖ " + err.message);
+      showNoticeDialog("មិនអាចកែប្រែកម្រិតប្រចាំថ្ងៃបានទេ៖ " + err.message);
     } finally {
       setIsSavingLimit(false);
     }
@@ -1126,7 +1494,7 @@ export default function App() {
     const defLimit = Number(bankConfig.defaultDailyLimitUsd);
 
     if (buy <= 0 || sell <= 0 || r3 < 0 || r6 < 0 || r12 < 0 || defLimit < 0) {
-      alert("សូមបញ្ចូលតម្លៃអត្រា និងលេខឱ្យបានត្រឹមត្រូវ");
+      showNoticeDialog("សូមបញ្ចូលតម្លៃអត្រា និងលេខឱ្យបានត្រឹមត្រូវ");
       return;
     }
 
@@ -1158,69 +1526,42 @@ export default function App() {
 
       setStatusBanner("បានរក្សាទុកការកំណត់អត្រាប្តូរប្រាក់ និងប្រព័ន្ធធនាគារចូល Firestore រួចរាល់!");
     } catch (err) {
-      alert("មិនអាចរក្សាទុកការកំណត់បានទេ (សូមពិនិត្យ Firestore Rules)៖ " + err.message);
+      showNoticeDialog("មិនអាចរក្សាទុកការកំណត់បានទេ (សូមពិនិត្យ Firestore Rules)៖ " + err.message);
     } finally {
       setIsSavingConfig(false);
     }
   }
 
-  async function handleResetPin(targetUser) {
-    const ok = confirm(
-      `តើអ្នកពិតជាចង់កំណត់លេខ PIN របស់ "${targetUser.fullName}" ឡើងវិញ (Reset PIN) មែនទេ?\n(App Lock នឹងត្រូវបិទបណ្តោះអាសន្ន ដើម្បីឱ្យអតិថិជនអាចកំណត់ PIN ថ្មីបាន)`
-    );
-    if (!ok) return;
-
-    try {
-      await updateDoc(doc(db, "users", targetUser.id), {
-        pin: "",
-        appLockEnabled: false,
-      });
-      await logAdminAction({
-        action: "RESET_PIN",
-        targetName: targetUser.fullName || targetUser.phone || targetUser.id,
-        targetUid: targetUser.id,
-        details: "លុបលេខ PIN ចាស់ និងបិទ App Lock បណ្តោះអាសន្ន",
-      });
-      setStatusBanner(`បានកំណត់លេខ PIN របស់ ${targetUser.fullName} ឡើងវិញរួចរាល់!`);
-    } catch (err) {
-      alert("មិនអាច Reset PIN បានទេ៖ " + err.message);
-    }
-  }
-
-  async function handleToggleAdminRole(targetUser) {
-    if (targetUser.id === user?.uid) {
-      alert("អ្នកមិនអាចដកសិទ្ធិ Admin ពីគណនីខ្លួនឯងបានទេ!");
-      return;
-    }
-    const nextRole = targetUser.role === "admin" ? "user" : "admin";
-    const ok = confirm(
-      nextRole === "admin"
-        ? `ផ្តល់សិទ្ធិ Admin ដល់ "${targetUser.fullName}" មែនទេ?`
-        : `ដកសិទ្ធិ Admin ពី "${targetUser.fullName}" មែនទេ?`
-    );
-    if (!ok) return;
-
-    await updateDoc(doc(db, "users", targetUser.id), { role: nextRole });
-    await logAdminAction({
-      action: nextRole === "admin" ? "PROMOTE_ADMIN" : "DEMOTE_ADMIN",
-      targetName: targetUser.fullName || targetUser.phone || targetUser.id,
-      targetUid: targetUser.id,
-      details:
-        nextRole === "admin"
-          ? "ផ្តល់សិទ្ធិ Admin ដល់គណនីនេះ"
-          : "ដកសិទ្ធិ Admin ត្រឡប់ទៅជាគណនីធម្មតា",
+  function handleResetPin(targetUser) {
+    showConfirmDialog({
+      title: "កំណត់លេខ PIN ឡើងវិញ (Reset PIN)",
+      message: `តើអ្នកពិតជាចង់កំណត់លេខ PIN របស់ "${targetUser.fullName}" ឡើងវិញមែនទេ? App Lock នឹងត្រូវបិទបណ្តោះអាសន្ន ដើម្បីឱ្យអតិថិជនអាចកំណត់ PIN ថ្មីបាន។`,
+      tone: "warning",
+      confirmLabel: "Reset PIN",
+      onConfirm: async () => {
+        await updateDoc(doc(db, "users", targetUser.id), {
+          pin: "",
+          appLockEnabled: false,
+        });
+        await logAdminAction({
+          action: "RESET_PIN",
+          targetName: targetUser.fullName || targetUser.phone || targetUser.id,
+          targetUid: targetUser.id,
+          details: "លុបលេខ PIN ចាស់ និងបិទ App Lock បណ្តោះអាសន្ន",
+        });
+        setStatusBanner(`បានកំណត់លេខ PIN របស់ ${targetUser.fullName} ឡើងវិញរួចរាល់!`);
+      },
     });
-    setStatusBanner(
-      nextRole === "admin"
-        ? `បានផ្តល់សិទ្ធិ Admin ដល់ ${targetUser.fullName}`
-        : `បានដកសិទ្ធិ Admin ពី ${targetUser.fullName}`
-    );
   }
 
   async function handleAdminDeposit(e) {
     e.preventDefault();
     const amt = parseFloat(depositAmount);
     if (!depositTarget || isNaN(amt) || amt <= 0) return;
+    if (String(depositTarget.role || "").toLowerCase() === "admin") {
+      showNoticeDialog("តាមគោលការណ៍សុវត្ថិភាពធនាគារ មិនអនុញ្ញាតឱ្យដាក់ប្រាក់ចូលគណនី Admin ដោយផ្ទាល់ទេ!");
+      return;
+    }
 
     setIsDepositing(true);
     try {
@@ -1263,7 +1604,7 @@ export default function App() {
       setDepositTarget(null);
       setDepositAmount("");
     } catch (err) {
-      alert("មានបញ្ហា៖ " + err.message);
+      showNoticeDialog("មានបញ្ហា៖ " + err.message);
     } finally {
       setIsDepositing(false);
     }
@@ -1273,11 +1614,15 @@ export default function App() {
     e.preventDefault();
     const amt = parseFloat(withdrawAmount);
     if (!selectedUser || isNaN(amt) || amt <= 0) return;
+    if (String(selectedUser.role || "").toLowerCase() === "admin") {
+      showNoticeDialog("មិនអាចដកប្រាក់ពីគណនី Admin តាមប្រព័ន្ធនេះបានទេ!");
+      return;
+    }
 
     const isKhr = withdrawCurrency === "KHR";
     const currentBal = Number(isKhr ? selectedUser.balanceKhr || 0 : selectedUser.balance || 0);
     if (amt > currentBal) {
-      alert(
+      showNoticeDialog(
         `សមតុល្យមិនគ្រប់គ្រាន់ទេ! សមតុល្យបច្ចុប្បន្ន៖ ${isKhr ? formatKhr(currentBal) : `$${currentBal.toFixed(2)}`
         }`
       );
@@ -1327,7 +1672,7 @@ export default function App() {
       setWithdrawAmount("");
       setWithdrawNote("");
     } catch (err) {
-      alert("មានបញ្ហា៖ " + err.message);
+      showNoticeDialog("មានបញ្ហា៖ " + err.message);
     } finally {
       setIsWithdrawing(false);
     }
@@ -1362,21 +1707,28 @@ export default function App() {
       setBodyEn("");
       setStatusBanner("បានបង្ហោះសេចក្តីប្រកាសទៅកាន់កម្មវិធីទូរសព្ទទាំងអស់រួចរាល់!");
     } catch (err) {
-      alert("មិនអាចបង្ហោះបានទេ (សូមពិនិត្យ Firestore Rules)៖ " + err.message);
+      showNoticeDialog("មិនអាចបង្ហោះបានទេ (សូមពិនិត្យ Firestore Rules)៖ " + err.message);
     } finally {
       setIsPublishing(false);
     }
   }
 
-  async function handleDeleteAnnouncement(item) {
-    if (!confirm("តើអ្នកពិតជាចង់លុបសេចក្តីប្រកាសនេះមែនទេ?")) return;
-    await deleteDoc(doc(db, "announcements", item.id));
-    await logAdminAction({
-      action: "DELETE_ANNOUNCEMENT",
-      targetName: item.tag || "សេចក្តីប្រកាស",
-      details: `លុបសេចក្តីប្រកាស៖ ${item.titleKm || item.id}`,
+  function handleDeleteAnnouncement(item) {
+    showConfirmDialog({
+      title: "លុបសេចក្តីប្រកាស",
+      message: `តើអ្នកពិតជាចង់លុបសេចក្តីប្រកាស "${item.titleKm || ""}" មែនទេ?`,
+      tone: "danger",
+      confirmLabel: "លុបចោល",
+      onConfirm: async () => {
+        await deleteDoc(doc(db, "announcements", item.id));
+        await logAdminAction({
+          action: "DELETE_ANNOUNCEMENT",
+          targetName: item.tag || "សេចក្តីប្រកាស",
+          details: `លុបសេចក្តីប្រកាស៖ ${item.titleKm || item.id}`,
+        });
+        setStatusBanner("បានលុបសេចក្តីប្រកាសរួចរាល់!");
+      },
     });
-    setStatusBanner("បានលុបសេចក្តីប្រកាសរួចរាល់!");
   }
 
   if (authLoading) {
@@ -1479,7 +1831,15 @@ export default function App() {
           <button
             className="btn btn-outline"
             style={{ padding: "7px 12px" }}
-            onClick={() => signOut(auth)}
+            onClick={() =>
+              showConfirmDialog({
+                title: "បញ្ជាក់ការចាកចេញ",
+                message: "តើអ្នកពិតជាចង់ចាកចេញពីប្រព័ន្ធ My Bank Admin Dashboard មែនទេ?",
+                tone: "danger",
+                confirmLabel: "ចាកចេញ",
+                onConfirm: () => signOut(auth),
+              })
+            }
           >
             <LogOut size={15} />
             ចាកចេញ
@@ -1509,6 +1869,13 @@ export default function App() {
         >
           <ArrowLeftRight size={17} />
           ឆ្លងធនាគារ ({interbankStats.total})
+        </button>
+        <button
+          className={`nav-tab ${activeTab === "deposits" ? "active" : ""}`}
+          onClick={() => setActiveTab("deposits")}
+        >
+          <PiggyBank size={17} />
+          បញ្ញើមានកាលកំណត់ ({fixedDeposits.length})
         </button>
         <button
           className={`nav-tab ${activeTab === "users" ? "active" : ""}`}
@@ -1587,7 +1954,9 @@ export default function App() {
                   <Users size={22} />
                 </div>
                 <div>
-                  <div className="kpi-label">អតិថិជនសរុប (KYC: {stats.kycCount})</div>
+                  <div className="kpi-label">
+                    អតិថិជនសរុប (KYC: {stats.kycCount} • Admin: {stats.adminCount})
+                  </div>
                   <div className="kpi-value">{stats.totalUsers} គណនី</div>
                 </div>
               </div>
@@ -1751,6 +2120,175 @@ export default function App() {
                 </div>
               </div>
             </div>
+
+            {/* INTERBANK LIVE STATUS + FRAUD/RISK MONITOR */}
+            <div className="analytics-grid" style={{ marginTop: 20 }}>
+              <div className="panel" style={{ marginBottom: 0 }}>
+                <div className="panel-header">
+                  <h2 className="panel-title">
+                    <Landmark size={18} color="#0d9488" />
+                    ស្ថានភាព Gateway & ទូទាត់ឆ្លងធនាគារ
+                  </h2>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    style={{ padding: "5px 10px", fontSize: 12 }}
+                    onClick={checkGatewayHealth}
+                  >
+                    <RefreshCw size={13} />
+                    Ping
+                  </button>
+                </div>
+
+                <div className="gateway-card" style={{ marginBottom: 12 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <span
+                        className={`status-dot ${gatewayHealth.status === "online"
+                            ? "status-dot-online"
+                            : "status-dot-offline"
+                          }`}
+                      />
+                      <strong>MYBANK Interbank Gateway</strong>
+                    </div>
+                    <span
+                      className={`badge ${gatewayHealth.status === "online" ? "badge-active" : "badge-khr"
+                        }`}
+                    >
+                      {gatewayHealth.status === "online"
+                        ? `ONLINE • ${gatewayHealth.latencyMs}ms`
+                        : gatewayHealth.status === "checking"
+                          ? "CHECKING..."
+                          : "OFFLINE"}
+                    </span>
+                  </div>
+                  <small className="muted-text">{MYBANK_GATEWAY_BASE}/interbank_gateway</small>
+                </div>
+
+                <div className="admin-metrics-row">
+                  <div>
+                    <div style={{ fontSize: 11, color: "#64748b", fontWeight: 600 }}>
+                      ឆ្លងធនាគារចូល (IN)
+                    </div>
+                    <div style={{ fontSize: 16, fontWeight: 800, color: "#16a34a" }}>
+                      +${interbankStats.inUsd.toFixed(2)}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, color: "#64748b", fontWeight: 600 }}>
+                      ឆ្លងធនាគារចេញ (OUT)
+                    </div>
+                    <div style={{ fontSize: 16, fontWeight: 800, color: "#dc2626" }}>
+                      -${interbankStats.outUsd.toFixed(2)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="panel" style={{ marginBottom: 0 }}>
+                <div className="panel-header">
+                  <h2 className="panel-title">
+                    <AlertTriangle size={18} color="#ea580c" />
+                    ការត្រួតពិនិត្យហានិភ័យ (Risk & Fraud Monitor)
+                  </h2>
+                  <span
+                    className={`badge ${riskSummary.totalFlags > 0 ? "badge-frozen" : "badge-active"
+                      }`}
+                  >
+                    {riskSummary.totalFlags} Flags
+                  </span>
+                </div>
+
+                <div className="risk-grid">
+                  <div className={`risk-box ${riskSummary.highValueTxs.length > 0 ? "" : "ok"}`}>
+                    <div style={{ fontSize: 12, fontWeight: 700 }}>
+                      ប្រតិបត្តិការធំ (≥ $500 / 2M៛)
+                    </div>
+                    <div style={{ fontSize: 20, fontWeight: 800, marginTop: 4 }}>
+                      {riskSummary.highValueTxs.length} ដង
+                    </div>
+                  </div>
+                  <div className={`risk-box ${riskSummary.failedInterbankTxs.length > 0 ? "danger" : "ok"}`}>
+                    <div style={{ fontSize: 12, fontWeight: 700 }}>
+                      ឆ្លងធនាគារបរាជ័យ / Refund
+                    </div>
+                    <div style={{ fontSize: 20, fontWeight: 800, marginTop: 4 }}>
+                      {riskSummary.failedInterbankTxs.length} ដង
+                    </div>
+                  </div>
+                  <div className={`risk-box ${riskSummary.suspendedAccounts.length > 0 ? "danger" : "ok"}`}>
+                    <div style={{ fontSize: 12, fontWeight: 700 }}>
+                      គណនីផ្អាក / កាតបង្កក
+                    </div>
+                    <div style={{ fontSize: 20, fontWeight: 800, marginTop: 4 }}>
+                      {riskSummary.suspendedAccounts.length} / {riskSummary.frozenCardAccounts.length}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* TOP 5 CUSTOMERS */}
+            <div className="panel" style={{ marginTop: 20 }}>
+              <div className="panel-header">
+                <h2 className="panel-title">
+                  <Award size={18} color="#7c3aed" />
+                  អតិថិជនសកម្ម និងសមតុល្យខ្ពស់បំផុត (Top 5 Customers)
+                </h2>
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  style={{ padding: "6px 12px", fontSize: 12 }}
+                  onClick={() => setActiveTab("users")}
+                >
+                  មើលទាំងអស់
+                </button>
+              </div>
+
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>ឈ្មោះអតិថិជន</th>
+                      <th>លេខគណនី USD</th>
+                      <th>សមតុល្យ USD</th>
+                      <th>សមតុល្យ KHR</th>
+                      <th>ប្រតិបត្តិការ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {topCustomers.map((u, idx) => (
+                      <tr key={u.id}>
+                        <td style={{ fontWeight: 800 }}>{idx + 1}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className="user-link"
+                            onClick={() => openCustomerDetail(u)}
+                          >
+                            {u.fullName || "-"}
+                          </button>
+                          {u.kycVerified && (
+                            <span className="badge badge-kyc" style={{ marginLeft: 6 }}>
+                              KYC
+                            </span>
+                          )}
+                        </td>
+                        <td>{u.accountNumber || "-"}</td>
+                        <td style={{ fontWeight: 700, color: "#16a34a" }}>
+                          ${Number(u.balance || 0).toFixed(2)}
+                        </td>
+                        <td style={{ fontWeight: 700, color: "#0284c7" }}>
+                          {formatKhr(u.balanceKhr)}
+                        </td>
+                        <td>{u.txCount} ដង</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </>
         )}
 
@@ -1850,6 +2388,7 @@ export default function App() {
               <table>
                 <thead>
                   <tr>
+                    <th style={{ width: 52 }}>ល.រ</th>
                     <th>ប្រភេទ</th>
                     <th>អ្នកផ្ញើ</th>
                     <th>អ្នកទទួល / សេវាកម្ម</th>
@@ -1859,7 +2398,7 @@ export default function App() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredTransactions.map((tx) => {
+                  {filteredTransactions.map((tx, idx) => {
                     const isKhr = tx.currency === "KHR";
                     const amtText =
                       tx.type === "exchange"
@@ -1870,6 +2409,7 @@ export default function App() {
 
                     return (
                       <tr key={tx.id}>
+                        <td className="muted-text" style={{ fontWeight: 700 }}>{idx + 1}</td>
                         <td style={{ fontWeight: 700, textTransform: "uppercase" }}>
                           {tx.type || "transfer"}
                         </td>
@@ -1905,7 +2445,7 @@ export default function App() {
                   {filteredTransactions.length === 0 && (
                     <tr>
                       <td
-                        colSpan={6}
+                        colSpan={7}
                         className="muted-text"
                         style={{ textAlign: "center", padding: 28 }}
                       >
@@ -1922,6 +2462,156 @@ export default function App() {
         {/* PAGE 3: INTER-BANK CLEARING / MINI-BAKONG HUB */}
         {activeTab === "interbank" && (
           <>
+            {/* PARTNER BANKS & GATEWAY MONITOR */}
+            <div className="panel">
+              <div className="panel-header">
+                <h2 className="panel-title">
+                  <Landmark size={18} color="#0d9488" />
+                  ស្ថានភាព Gateway & ធនាគារដៃគូ (Partner Banks Registry)
+                </h2>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={checkGatewayHealth}
+                    disabled={gatewayHealth.status === "checking"}
+                  >
+                    {gatewayHealth.status === "online" ? (
+                      <Wifi size={15} color="#16a34a" />
+                    ) : (
+                      <WifiOff size={15} color="#dc2626" />
+                    )}
+                    {gatewayHealth.status === "checking" ? "កំពុង Ping..." : "Test Gateway"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => setShowAddBankForm((v) => !v)}
+                  >
+                    <PlusCircle size={15} />
+                    បន្ថែមធនាគារដៃគូ
+                  </button>
+                </div>
+              </div>
+
+              {showAddBankForm && (
+                <form className="quick-deposit-box" onSubmit={handleSavePartnerBank}>
+                  <div style={{ flex: "1 1 120px" }}>
+                    <label className="label">Bank Code *</label>
+                    <input
+                      className="input"
+                      placeholder="DEMOBANK"
+                      value={bankFormCode}
+                      onChange={(e) => setBankFormCode(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div style={{ flex: "1 1 160px" }}>
+                    <label className="label">Name (EN)</label>
+                    <input
+                      className="input"
+                      placeholder="Demo Bank"
+                      value={bankFormNameEn}
+                      onChange={(e) => setBankFormNameEn(e.target.value)}
+                    />
+                  </div>
+                  <div style={{ flex: "1 1 160px" }}>
+                    <label className="label">KHQR GUI</label>
+                    <input
+                      className="input"
+                      placeholder="demobank@khqr"
+                      value={bankFormKhqrGui}
+                      onChange={(e) => setBankFormKhqrGui(e.target.value)}
+                    />
+                  </div>
+                  <div style={{ flex: "2 1 240px" }}>
+                    <label className="label">Gateway URL</label>
+                    <input
+                      className="input"
+                      placeholder="https://.../interbank_gateway"
+                      value={bankFormGatewayUrl}
+                      onChange={(e) => setBankFormGatewayUrl(e.target.value)}
+                    />
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button type="submit" className="btn btn-success" disabled={isSavingBank}>
+                      <Save size={15} />
+                      {isSavingBank ? "កំពុងរក្សាទុក..." : "រក្សាទុក"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      onClick={() => setShowAddBankForm(false)}
+                    >
+                      បិទ
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="gateway-grid" style={{ marginBottom: 0 }}>
+                <div className="gateway-card">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <span
+                        className={`status-dot ${gatewayHealth.status === "online" ? "status-dot-online" : "status-dot-offline"
+                          }`}
+                      />
+                      <strong>MYBANK (Our Gateway)</strong>
+                    </div>
+                    <span
+                      className={`badge ${gatewayHealth.status === "online" ? "badge-active" : "badge-khr"
+                        }`}
+                    >
+                      {gatewayHealth.status === "online"
+                        ? `ONLINE • ${gatewayHealth.latencyMs}ms`
+                        : gatewayHealth.status.toUpperCase()}
+                    </span>
+                  </div>
+                  <small className="muted-text">GUI: mybank@khqr • {MYBANK_GATEWAY_BASE}</small>
+                </div>
+
+                {(banksList.length > 0
+                  ? banksList
+                  : [
+                    {
+                      id: "DEMOBANK",
+                      code: "DEMOBANK",
+                      nameEn: "Demo Bank",
+                      khqrGui: "demobank@khqr",
+                      gatewayUrl:
+                        "https://rxlluffdibfoclobmsne.supabase.co/functions/v1/interbank_gateway",
+                      isActive: true,
+                    },
+                  ]
+                ).map((bank) => {
+                  const active = bank.isActive !== false;
+                  return (
+                    <div key={bank.id} className="gateway-card">
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <span className={`status-dot ${active ? "status-dot-online" : "status-dot-offline"}`} />
+                          <strong>{bank.code || bank.id}</strong>
+                          <small className="muted-text">({bank.nameEn || "-"})</small>
+                        </div>
+                        <button
+                          type="button"
+                          className={`btn ${active ? "btn-outline" : "btn-success"}`}
+                          style={{ padding: "4px 10px", fontSize: 11.5 }}
+                          onClick={() => handleToggleBankActive(bank)}
+                        >
+                          {active ? "Active • ចុចដើម្បីបិទ" : "Inactive • ចុចដើម្បីបើក"}
+                        </button>
+                      </div>
+                      <small className="muted-text">
+                        GUI: {bank.khqrGui || "-"} {bank.gatewayUrl ? `• ${bank.gatewayUrl}` : ""}
+                      </small>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="kpi-grid">
               <div className="kpi-card">
                 <div
@@ -2078,6 +2768,16 @@ export default function App() {
 
                   <button
                     type="button"
+                    className="btn btn-outline"
+                    onClick={handlePrintInterbankPdf}
+                    disabled={filteredInterbank.length === 0}
+                  >
+                    <Printer size={15} />
+                    បោះពុម្ព / PDF
+                  </button>
+
+                  <button
+                    type="button"
                     className="btn btn-success"
                     onClick={handleExportInterbankExcel}
                     disabled={filteredInterbank.length === 0}
@@ -2092,6 +2792,7 @@ export default function App() {
                 <table>
                   <thead>
                     <tr>
+                      <th style={{ width: 52 }}>ល.រ</th>
                       <th>លេខយោង (Tx Ref)</th>
                       <th>ទិសដៅធនាគារ</th>
                       <th>អ្នកផ្ញើ</th>
@@ -2102,7 +2803,7 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredInterbank.map((item) => {
+                    {filteredInterbank.map((item, idx) => {
                       const fromBank = String(item.from_bank || "").toUpperCase();
                       const toBank = String(item.to_bank || "").toUpperCase();
                       const isOutgoing = fromBank === "MYBANK";
@@ -2113,6 +2814,7 @@ export default function App() {
 
                       return (
                         <tr key={item.id}>
+                          <td className="muted-text" style={{ fontWeight: 700 }}>{idx + 1}</td>
                           <td style={{ fontWeight: 700, fontSize: 12.5 }}>
                             <div>{item.tx_ref || "-"}</div>
                             {item.note && (
@@ -2159,10 +2861,10 @@ export default function App() {
                           <td>
                             <span
                               className={`badge ${isDone
-                                  ? "badge-active"
-                                  : isFailed
-                                    ? "badge-khr"
-                                    : "badge-frozen"
+                                ? "badge-active"
+                                : isFailed
+                                  ? "badge-khr"
+                                  : "badge-frozen"
                                 }`}
                               style={{
                                 display: "inline-flex",
@@ -2183,11 +2885,159 @@ export default function App() {
                     {filteredInterbank.length === 0 && (
                       <tr>
                         <td
-                          colSpan={7}
+                          colSpan={8}
                           className="muted-text"
                           style={{ textAlign: "center", padding: 28 }}
                         >
                           មិនទាន់មានប្រតិបត្តិការឆ្លងធនាគារនៅឡើយទេ
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* PAGE 3.5: FIXED DEPOSITS PORTFOLIO */}
+        {activeTab === "deposits" && (
+          <>
+            <div className="kpi-grid">
+              <div className="kpi-card">
+                <div className="kpi-icon" style={{ background: "#dcfce7", color: "#16a34a" }}>
+                  <PiggyBank size={22} />
+                </div>
+                <div>
+                  <div className="kpi-label">ប្រាក់បញ្ញើសកម្ម (Active Principal)</div>
+                  <div className="kpi-value">${fixedDepositStats.activePrincipal.toFixed(2)}</div>
+                </div>
+              </div>
+
+              <div className="kpi-card">
+                <div className="kpi-icon" style={{ background: "#e0f2fe", color: "#0284c7" }}>
+                  <TrendingUp size={22} />
+                </div>
+                <div>
+                  <div className="kpi-label">ការប្រាក់រំពឹងទុក (Expected Interest)</div>
+                  <div className="kpi-value">+${fixedDepositStats.expectedInterest.toFixed(2)}</div>
+                </div>
+              </div>
+
+              <div className="kpi-card">
+                <div className="kpi-icon" style={{ background: "#f3e8ff", color: "#7c3aed" }}>
+                  <CheckCircle2 size={22} />
+                </div>
+                <div>
+                  <div className="kpi-label">គណនីបញ្ញើកំពុងដំណើរការ</div>
+                  <div className="kpi-value">{fixedDepositStats.activeCount} គណនី</div>
+                </div>
+              </div>
+
+              <div className="kpi-card">
+                <div className="kpi-icon" style={{ background: "#ffedd5", color: "#c2410c" }}>
+                  <Clock size={22} />
+                </div>
+                <div>
+                  <div className="kpi-label">បញ្ញើបានបិទ / ដករួច</div>
+                  <div className="kpi-value">{fixedDepositStats.closedCount} គណនី</div>
+                </div>
+              </div>
+            </div>
+
+            <div className="panel">
+              <div className="panel-header">
+                <div>
+                  <h2 className="panel-title">
+                    <PiggyBank size={18} color="#16a34a" />
+                    បញ្ជីប្រាក់បញ្ញើមានកាលកំណត់របស់អតិថិជន ({fixedDeposits.length})
+                  </h2>
+                  <small className="muted-text">
+                    អត្រាការប្រាក់បច្ចុប្បន្ន៖ 3M ({bankConfig.fdRate3m}%) • 6M ({bankConfig.fdRate6m}%) • 12M ({bankConfig.fdRate12m}%)
+                  </small>
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => loadFixedDeposits(usersList)}
+                    disabled={loadingDeposits}
+                  >
+                    <RefreshCw size={15} />
+                    {loadingDeposits ? "កំពុងផ្ទុក..." : "ផ្ទុកឡើងវិញ"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => setActiveTab("settings")}
+                  >
+                    <Settings size={15} />
+                    កែអត្រាការប្រាក់
+                  </button>
+                </div>
+              </div>
+
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th style={{ width: 52 }}>ល.រ</th>
+                      <th>អតិថិជន</th>
+                      <th>ប្រាក់ដើម (Principal)</th>
+                      <th>រយៈពេល & អត្រា</th>
+                      <th>ការប្រាក់រំពឹងទុក</th>
+                      <th>ថ្ងៃផុតកំណត់ (Maturity)</th>
+                      <th>ស្ថានភាព</th>
+                      <th>សកម្មភាព</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {fixedDeposits.map((fd, idx) => {
+                      const isActive = String(fd.status || "active") === "active";
+                      return (
+                        <tr key={`${fd.userId}-${fd.id}`}>
+                          <td className="muted-text" style={{ fontWeight: 700 }}>{idx + 1}</td>
+                          <td>
+                            <div style={{ fontWeight: 700 }}>{fd.ownerName}</div>
+                            <small className="muted-text">{fd.accountNumber}</small>
+                          </td>
+                          <td style={{ fontWeight: 800, color: "#16a34a" }}>
+                            ${Number(fd.principal || 0).toFixed(2)}
+                          </td>
+                          <td>
+                            {fd.termMonths || 12} ខែ ({fd.annualRate || 0}%/ឆ្នាំ)
+                          </td>
+                          <td style={{ fontWeight: 700, color: "#0284c7" }}>
+                            +${Number(fd.expectedInterest || 0).toFixed(2)}
+                          </td>
+                          <td className="muted-text" style={{ fontSize: 12.5 }}>
+                            {formatDate(fd.maturityDate)}
+                          </td>
+                          <td>
+                            <span className={`badge ${isActive ? "badge-active" : "badge-frozen"}`}>
+                              {isActive ? "ACTIVE" : String(fd.status || "CLOSED").toUpperCase()}
+                            </span>
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="btn btn-outline"
+                              style={{ padding: "5px 10px", fontSize: 12 }}
+                              onClick={() => fd.userRef && openCustomerDetail(fd.userRef)}
+                            >
+                              <Eye size={13} />
+                              អតិថិជន
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {fixedDeposits.length === 0 && (
+                      <tr>
+                        <td colSpan={8} className="muted-text" style={{ textAlign: "center", padding: 28 }}>
+                          {loadingDeposits
+                            ? "កំពុងទាញយកទិន្នន័យប្រាក់បញ្ញើ..."
+                            : "មិនទាន់មានអតិថិជនបើកគណនីបញ្ញើមានកាលកំណត់នៅឡើយទេ"}
                         </td>
                       </tr>
                     )}
@@ -2357,7 +3207,10 @@ export default function App() {
                           </div>
                         </div>
 
-                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" }}>
+                          <span className="muted-text" style={{ fontSize: 11.5, fontWeight: 600 }}>
+                            Protected Staff Account • No Self-Deposit
+                          </span>
                           <button
                             className="btn btn-outline"
                             style={{ padding: "6px 12px", fontSize: 12 }}
@@ -2365,32 +3218,6 @@ export default function App() {
                           >
                             <Eye size={14} />
                             លម្អិត & សុវត្ថិភាព
-                          </button>
-                          <button
-                            className="btn btn-success"
-                            style={{ padding: "6px 12px", fontSize: 12 }}
-                            onClick={() => {
-                              setDepositTarget(u);
-                              setDepositCurrency("USD");
-                            }}
-                          >
-                            <ArrowDownLeft size={14} />
-                            ដាក់ប្រាក់
-                          </button>
-                          <button
-                            className={`btn ${u.virtualCardFrozen ? "btn-primary" : "btn-warning"}`}
-                            style={{ padding: "6px 12px", fontSize: 12 }}
-                            onClick={() => toggleFreezeCard(u)}
-                          >
-                            {u.virtualCardFrozen ? (
-                              <>
-                                <Unlock size={14} /> បើកកាត
-                              </>
-                            ) : (
-                              <>
-                                <Snowflake size={14} /> បង្កកកាត
-                              </>
-                            )}
                           </button>
                         </div>
                       </div>
@@ -2400,10 +3227,30 @@ export default function App() {
               </div>
             )}
 
+            <div className="filter-chips-row">
+              {[
+                { id: "ALL", label: `ទាំងអស់ (${userFilterCounts.all})` },
+                { id: "UNVERIFIED", label: `មិនទាន់ KYC (${userFilterCounts.unverified})` },
+                { id: "VERIFIED", label: `KYC រួច (${userFilterCounts.verified})` },
+                { id: "FROZEN", label: `កាតបង្កក (${userFilterCounts.frozen})` },
+                { id: "SUSPENDED", label: `បានផ្អាក (${userFilterCounts.suspended})` },
+              ].map((chip) => (
+                <button
+                  key={chip.id}
+                  type="button"
+                  className={`chip-btn ${userStatusFilter === chip.id ? "active" : ""}`}
+                  onClick={() => setUserStatusFilter(chip.id)}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
+                    <th style={{ width: 52 }}>ល.រ</th>
                     <th>ឈ្មោះអតិថិជន ({customerUsers.length})</th>
                     <th>លេខគណនី USD / KHR</th>
                     <th>សមតុល្យ USD</th>
@@ -2413,8 +3260,9 @@ export default function App() {
                   </tr>
                 </thead>
                 <tbody>
-                  {customerUsers.map((u) => (
+                  {customerUsers.map((u, idx) => (
                     <tr key={u.id}>
+                      <td className="muted-text" style={{ fontWeight: 700 }}>{idx + 1}</td>
                       <td>
                         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                           <button
@@ -2481,6 +3329,17 @@ export default function App() {
                             <Eye size={14} />
                             លម្អិត
                           </button>
+                          {!u.kycVerified && (
+                            <button
+                              className="btn btn-primary"
+                              style={{ padding: "6px 10px", fontSize: 12 }}
+                              onClick={() => handleToggleKycVerified(u)}
+                              title="បញ្ជាក់ KYC Verified ១ ចុច"
+                            >
+                              <BadgeCheck size={14} />
+                              Verify KYC
+                            </button>
+                          )}
                           <button
                             className="btn btn-success"
                             style={{ padding: "6px 10px", fontSize: 12 }}
@@ -2598,10 +3457,12 @@ export default function App() {
               <h2 className="panel-title" style={{ marginBottom: 14 }}>
                 សេចក្តីប្រកាសដែលបានបង្ហោះ ({announcements.length})
               </h2>
+
               <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
+                      <th style={{ width: 52 }}>ល.រ</th>
                       <th>ប្រភេទ</th>
                       <th>ចំណងជើង</th>
                       <th>ខ្លឹមសារ</th>
@@ -2610,8 +3471,9 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody>
-                    {announcements.map((item) => (
+                    {announcements.map((item, idx) => (
                       <tr key={item.id}>
+                        <td className="muted-text" style={{ fontWeight: 700 }}>{idx + 1}</td>
                         <td>
                           <span className="badge badge-usd">{item.tag}</span>
                         </td>
@@ -2636,7 +3498,7 @@ export default function App() {
                     {announcements.length === 0 && (
                       <tr>
                         <td
-                          colSpan={5}
+                          colSpan={6}
                           className="muted-text"
                           style={{ textAlign: "center", padding: 24 }}
                         >
@@ -2700,6 +3562,7 @@ export default function App() {
               <table>
                 <thead>
                   <tr>
+                    <th style={{ width: 52 }}>ល.រ</th>
                     <th>អ្នកគ្រប់គ្រង (Admin)</th>
                     <th>ប្រភេទសកម្មភាព</th>
                     <th>អតិថិជន / គោលដៅ</th>
@@ -2708,13 +3571,14 @@ export default function App() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredAuditLogs.map((log) => {
+                  {filteredAuditLogs.map((log, idx) => {
                     const meta = AUDIT_ACTION_META[log.action] || {
                       label: log.action || "-",
                       badgeClass: "badge-usd",
                     };
                     return (
                       <tr key={log.id}>
+                        <td className="muted-text" style={{ fontWeight: 700 }}>{idx + 1}</td>
                         <td>
                           <div style={{ fontWeight: 700 }}>{log.adminName || "Admin"}</div>
                           <small className="muted-text">{log.adminEmail || ""}</small>
@@ -2735,7 +3599,7 @@ export default function App() {
                   {filteredAuditLogs.length === 0 && (
                     <tr>
                       <td
-                        colSpan={5}
+                        colSpan={6}
                         className="muted-text"
                         style={{ textAlign: "center", padding: 28 }}
                       >
@@ -2990,180 +3854,179 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Security, KYC & Suspend Controls */}
-              <div className="security-box">
-                <div
-                  style={{
-                    fontWeight: 700,
-                    fontSize: 14,
-                    marginBottom: 10,
-                  }}
-                >
-                  សកម្មភាពសុវត្ថិភាព KYC និងគ្រប់គ្រងគណនី
+              {String(selectedUser.role || "").toLowerCase() === "admin" ? (
+                <div className="security-box">
+                  <div style={{ fontWeight: 700, fontSize: 14, display: "flex", alignItems: "center", gap: 6 }}>
+                    <ShieldCheck size={16} color="#4f46e5" />
+                    គណនីអ្នកគ្រប់គ្រងប្រព័ន្ធ (Protected Admin Account)
+                  </div>
+                  <small className="muted-text" style={{ display: "block", marginTop: 4 }}>
+                    តាមគោលការណ៍សុវត្ថិភាពធនាគារ គណនី Admin មិនអនុញ្ញាតឱ្យ Self-Deposit, Self-Withdraw ឬ Suspend ពី Web Portal ទេ។
+                  </small>
                 </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-                  {selectedUser.id !== user?.uid && (
-                    <button
-                      type="button"
-                      className={`btn ${selectedUser.isSuspended ? "btn-success" : "btn-danger"
-                        }`}
-                      onClick={() => handleToggleSuspendAccount(selectedUser)}
+              ) : (
+                <>
+                  {/* Security, KYC & Suspend Controls */}
+                  <div className="security-box">
+                    <div
+                      style={{
+                        fontWeight: 700,
+                        fontSize: 14,
+                        marginBottom: 10,
+                      }}
                     >
-                      {selectedUser.isSuspended ? (
-                        <>
-                          <CheckCircle2 size={15} /> បើកគណនីឡើងវិញ (Unsuspend)
-                        </>
-                      ) : (
-                        <>
-                          <Ban size={15} /> ផ្អាកគណនីទាំងមូល (Suspend)
-                        </>
-                      )}
-                    </button>
-                  )}
+                      សកម្មភាពសុវត្ថិភាព KYC និងគ្រប់គ្រងគណនី
+                    </div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                      <button
+                        type="button"
+                        className={`btn ${selectedUser.isSuspended ? "btn-success" : "btn-danger"
+                          }`}
+                        onClick={() => handleToggleSuspendAccount(selectedUser)}
+                      >
+                        {selectedUser.isSuspended ? (
+                          <>
+                            <CheckCircle2 size={15} /> បើកគណនីឡើងវិញ (Unsuspend)
+                          </>
+                        ) : (
+                          <>
+                            <Ban size={15} /> ផ្អាកគណនីទាំងមូល (Suspend)
+                          </>
+                        )}
+                      </button>
 
-                  <button
-                    type="button"
-                    className={`btn ${selectedUser.kycVerified ? "btn-outline" : "btn-success"
-                      }`}
-                    onClick={() => handleToggleKycVerified(selectedUser)}
-                  >
-                    <BadgeCheck size={15} />
-                    {selectedUser.kycVerified
-                      ? "ដកស្លាក KYC Verified"
-                      : "បញ្ជាក់ KYC Verified"}
-                  </button>
+                      <button
+                        type="button"
+                        className={`btn ${selectedUser.kycVerified ? "btn-outline" : "btn-success"
+                          }`}
+                        onClick={() => handleToggleKycVerified(selectedUser)}
+                      >
+                        <BadgeCheck size={15} />
+                        {selectedUser.kycVerified
+                          ? "ដកស្លាក KYC Verified"
+                          : "បញ្ជាក់ KYC Verified"}
+                      </button>
 
-                  <button
-                    type="button"
-                    className="btn btn-warning"
-                    onClick={() => handleResetPin(selectedUser)}
-                  >
-                    <KeyRound size={15} />
-                    កំណត់ PIN ឡើងវិញ
-                  </button>
+                      <button
+                        type="button"
+                        className="btn btn-warning"
+                        onClick={() => handleResetPin(selectedUser)}
+                      >
+                        <KeyRound size={15} />
+                        កំណត់ PIN ឡើងវិញ
+                      </button>
 
-                  <button
-                    type="button"
-                    className={`btn ${selectedUser.virtualCardFrozen ? "btn-primary" : "btn-outline"
-                      }`}
-                    onClick={() => toggleFreezeCard(selectedUser)}
-                  >
-                    {selectedUser.virtualCardFrozen ? (
-                      <>
-                        <Unlock size={15} /> បើកកាតវិញ
-                      </>
-                    ) : (
-                      <>
-                        <Snowflake size={15} /> បង្កកកាត
-                      </>
-                    )}
-                  </button>
+                      <button
+                        type="button"
+                        className={`btn ${selectedUser.virtualCardFrozen ? "btn-primary" : "btn-outline"
+                          }`}
+                        onClick={() => toggleFreezeCard(selectedUser)}
+                      >
+                        {selectedUser.virtualCardFrozen ? (
+                          <>
+                            <Unlock size={15} /> បើកកាតវិញ
+                          </>
+                        ) : (
+                          <>
+                            <Snowflake size={15} /> បង្កកកាត
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
 
-                  {selectedUser.id !== user?.uid && (
-                    <button
-                      type="button"
-                      className="btn btn-outline"
-                      onClick={() => handleToggleAdminRole(selectedUser)}
+                  {/* Edit Daily Transfer Limit */}
+                  <form className="limit-box" onSubmit={handleUpdateDailyLimit}>
+                    <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>
+                      កែប្រែកម្រិតផ្ទេរប្រាក់ប្រចាំថ្ងៃ (Daily Transfer Limit — USD)
+                    </div>
+                    <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+                      <div style={{ flex: "1 1 200px" }}>
+                        <input
+                          className="input"
+                          type="number"
+                          step="1"
+                          min="0"
+                          placeholder="ឧ. 1000 (ដាក់ 0 = គ្មានកំណត់)"
+                          value={dailyLimitInput}
+                          onChange={(e) => setDailyLimitInput(e.target.value)}
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="btn btn-primary"
+                        disabled={isSavingLimit}
+                      >
+                        <Save size={15} />
+                        {isSavingLimit ? "កំពុងរក្សាទុក..." : "រក្សាទុកកម្រិតប្រចាំថ្ងៃ"}
+                      </button>
+                      <small className="muted-text">ដាក់លេខ 0 ដើម្បីដកកម្រិតប្រចាំថ្ងៃ</small>
+                    </div>
+                  </form>
+
+                  {/* Admin Withdraw */}
+                  <form className="withdraw-box" onSubmit={handleAdminWithdraw}>
+                    <div
+                      style={{
+                        fontWeight: 700,
+                        fontSize: 14,
+                        marginBottom: 10,
+                      }}
                     >
-                      <UserCheck size={15} />
-                      {selectedUser.role === "admin"
-                        ? "ដកសិទ្ធិ Admin"
-                        : "តម្លើងជា Admin"}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Edit Daily Transfer Limit */}
-              <form className="limit-box" onSubmit={handleUpdateDailyLimit}>
-                <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>
-                  កែប្រែកម្រិតផ្ទេរប្រាក់ប្រចាំថ្ងៃ (Daily Transfer Limit — USD)
-                </div>
-                <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-                  <div style={{ flex: "1 1 200px" }}>
-                    <input
-                      className="input"
-                      type="number"
-                      step="1"
-                      min="0"
-                      placeholder="ឧ. 1000 (ដាក់ 0 = គ្មានកំណត់)"
-                      value={dailyLimitInput}
-                      onChange={(e) => setDailyLimitInput(e.target.value)}
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    className="btn btn-primary"
-                    disabled={isSavingLimit}
-                  >
-                    <Save size={15} />
-                    {isSavingLimit ? "កំពុងរក្សាទុក..." : "រក្សាទុកកម្រិតប្រចាំថ្ងៃ"}
-                  </button>
-                  <small className="muted-text">ដាក់លេខ 0 ដើម្បីដកកម្រិតប្រចាំថ្ងៃ</small>
-                </div>
-              </form>
-
-              {/* Admin Withdraw */}
-              <form className="withdraw-box" onSubmit={handleAdminWithdraw}>
-                <div
-                  style={{
-                    fontWeight: 700,
-                    fontSize: 14,
-                    marginBottom: 10,
-                  }}
-                >
-                  ដកប្រាក់ / កែតម្រូវសមតុល្យ (Admin Withdraw)
-                </div>
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-                    gap: 10,
-                    alignItems: "end",
-                  }}
-                >
-                  <div>
-                    <label className="label">រូបិយប័ណ្ណ</label>
-                    <select
-                      className="select"
-                      value={withdrawCurrency}
-                      onChange={(e) => setWithdrawCurrency(e.target.value)}
+                      ដកប្រាក់ / កែតម្រូវសមតុល្យ (Admin Withdraw)
+                    </div>
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+                        gap: 10,
+                        alignItems: "end",
+                      }}
                     >
-                      <option value="USD">USD ($)</option>
-                      <option value="KHR">KHR (៛)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="label">ចំនួនទឹកប្រាក់ដក</label>
-                    <input
-                      className="input"
-                      type="number"
-                      step="any"
-                      placeholder={withdrawCurrency === "USD" ? "10.00" : "40000"}
-                      value={withdrawAmount}
-                      onChange={(e) => setWithdrawAmount(e.target.value)}
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="label">មូលហេតុ / ចំណាំ</label>
-                    <input
-                      className="input"
-                      placeholder="ឧ. កែតម្រូវប្រតិបត្តិការ"
-                      value={withdrawNote}
-                      onChange={(e) => setWithdrawNote(e.target.value)}
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    className="btn btn-danger"
-                    disabled={isWithdrawing}
-                  >
-                    <ArrowUpRight size={15} />
-                    {isWithdrawing ? "កំពុងដក..." : "បញ្ជាក់ដកប្រាក់"}
-                  </button>
-                </div>
-              </form>
+                      <div>
+                        <label className="label">រូបិយប័ណ្ណ</label>
+                        <select
+                          className="select"
+                          value={withdrawCurrency}
+                          onChange={(e) => setWithdrawCurrency(e.target.value)}
+                        >
+                          <option value="USD">USD ($)</option>
+                          <option value="KHR">KHR (៛)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="label">ចំនួនទឹកប្រាក់ដក</label>
+                        <input
+                          className="input"
+                          type="number"
+                          step="any"
+                          placeholder={withdrawCurrency === "USD" ? "10.00" : "40000"}
+                          value={withdrawAmount}
+                          onChange={(e) => setWithdrawAmount(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="label">មូលហេតុ / ចំណាំ</label>
+                        <input
+                          className="input"
+                          placeholder="ឧ. កែតម្រូវប្រតិបត្តិការ"
+                          value={withdrawNote}
+                          onChange={(e) => setWithdrawNote(e.target.value)}
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="btn btn-danger"
+                        disabled={isWithdrawing}
+                      >
+                        <ArrowUpRight size={15} />
+                        {isWithdrawing ? "កំពុងដក..." : "បញ្ជាក់ដកប្រាក់"}
+                      </button>
+                    </div>
+                  </form>
+                </>
+              )}
 
               {/* Login History */}
               <div>
@@ -3226,6 +4089,101 @@ export default function App() {
                   </div>
                 )}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CUSTOM IN-APP CONFIRMATION / NOTICE MODAL (Kantumruy Pro font) */}
+      {dialogState && (
+        <div
+          className="modal-backdrop"
+          style={{ zIndex: 9999 }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isDialogBusy) {
+              setDialogState(null);
+            }
+          }}
+        >
+          <div className="confirm-dialog-card">
+            <div className="confirm-dialog-body">
+              <div
+                className="confirm-dialog-icon"
+                style={{
+                  background:
+                    dialogState.tone === "danger"
+                      ? "#fee2e2"
+                      : dialogState.tone === "success"
+                        ? "#dcfce7"
+                        : "#fef3c7",
+                  color:
+                    dialogState.tone === "danger"
+                      ? "#dc2626"
+                      : dialogState.tone === "success"
+                        ? "#16a34a"
+                        : "#d97706",
+                }}
+              >
+                {dialogState.tone === "success" ? (
+                  <CheckCircle2 size={22} />
+                ) : (
+                  <AlertTriangle size={22} />
+                )}
+              </div>
+              <div style={{ flex: 1 }}>
+                <h3 style={{ fontSize: 16.5, fontWeight: 700, marginBottom: 6 }}>
+                  {dialogState.title}
+                </h3>
+                <p className="muted-text" style={{ fontSize: 13.5, lineHeight: 1.7 }}>
+                  {dialogState.message}
+                </p>
+              </div>
+            </div>
+            <div className="confirm-dialog-actions">
+              {dialogState.mode === "confirm" && (
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  disabled={isDialogBusy}
+                  onClick={() => setDialogState(null)}
+                >
+                  បោះបង់
+                </button>
+              )}
+              <button
+                type="button"
+                className={`btn ${
+                  dialogState.tone === "danger"
+                    ? "btn-danger"
+                    : dialogState.tone === "success"
+                      ? "btn-success"
+                      : "btn-primary"
+                }`}
+                disabled={isDialogBusy}
+                onClick={async () => {
+                  if (dialogState.mode !== "confirm" || !dialogState.onConfirm) {
+                    setDialogState(null);
+                    return;
+                  }
+                  setIsDialogBusy(true);
+                  try {
+                    await dialogState.onConfirm();
+                    setDialogState(null);
+                  } catch (err) {
+                    setDialogState({
+                      mode: "alert",
+                      title: "មានបញ្ហាកើតឡើង",
+                      message: err?.message || "ប្រតិបត្តិការបរាជ័យ",
+                      tone: "danger",
+                      confirmLabel: "យល់ព្រម",
+                    });
+                  } finally {
+                    setIsDialogBusy(false);
+                  }
+                }}
+              >
+                {isDialogBusy ? "កំពុងដំណើរការ..." : dialogState.confirmLabel}
+              </button>
             </div>
           </div>
         </div>
