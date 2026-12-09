@@ -87,6 +87,8 @@ class _HomeScreenState extends State<HomeScreen> {
         type == 'card_payment' ||
         type == 'savings_in' ||
         type == 'fixed_deposit_open' ||
+        type == 'transfer_out' ||
+        type == 'qr_payment' ||
         (type == 'transfer' && tx['senderId'] == uid);
   }
 
@@ -96,6 +98,7 @@ class _HomeScreenState extends State<HomeScreen> {
         type == 'savings_out' ||
         type == 'cashback' ||
         type == 'fixed_deposit_close' ||
+        type == 'transfer_in' ||
         (type == 'transfer' && tx['senderId'] != uid);
   }
 
@@ -105,12 +108,21 @@ class _HomeScreenState extends State<HomeScreen> {
         type == 'topup' ||
         type == 'bill' ||
         type == 'card_payment' ||
+        type == 'transfer_out' ||
+        type == 'qr_payment' ||
         (type == 'transfer' && tx['senderId'] == uid);
   }
 
-  Future<void> _handleRefresh(String uid, bool isEn) async {
+  Future<void> _handleRefresh({
+    required String uid,
+    required String fullName,
+    required String usdAccount,
+    required String khrAccount,
+    required bool isEn,
+  }) async {
     HapticFeedback.lightImpact();
     final online = await ConnectionStatusBanner.checkNow();
+
     if (online) {
       try {
         await FirebaseFirestore.instance
@@ -120,6 +132,7 @@ class _HomeScreenState extends State<HomeScreen> {
             .timeout(const Duration(seconds: 4));
       } catch (_) {}
     }
+
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -1175,7 +1188,13 @@ class _HomeScreenState extends State<HomeScreen> {
               const ConnectionStatusBanner(),
               Expanded(
                 child: RefreshIndicator(
-                  onRefresh: () => _handleRefresh(uid, isEn),
+                  onRefresh: () => _handleRefresh(
+                    uid: uid,
+                    fullName: fullName,
+                    usdAccount: accountNumber,
+                    khrAccount: accountNumberKhr,
+                    isEn: isEn,
+                  ),
                   child: SingleChildScrollView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
@@ -1948,9 +1967,19 @@ class _HomeScreenState extends State<HomeScreen> {
                                               '${isOutgoing ? '-' : '+'}$amountStr';
 
                                           if (isDeposit) {
-                                            title =
-                                                '${AppStrings.tr(context, 'tx_deposit')} ($currency)';
-                                            leadingIcon = Icons.add_circle;
+                                            if (tx['senderId'] ==
+                                                'FRIENDBANK') {
+                                              title =
+                                                  (tx['senderName'] ??
+                                                          'Friend Bank')
+                                                      .toString();
+                                              leadingIcon =
+                                                  Icons.account_balance_rounded;
+                                            } else {
+                                              title =
+                                                  '${AppStrings.tr(context, 'tx_deposit')} ($currency)';
+                                              leadingIcon = Icons.add_circle;
+                                            }
                                           } else if (isWithdraw) {
                                             title =
                                                 '${AppStrings.tr(context, 'tx_withdraw')} ($currency)';
@@ -2016,17 +2045,51 @@ class _HomeScreenState extends State<HomeScreen> {
                                                 Icons.savings_outlined;
                                           } else if (isOutgoing) {
                                             final name =
-                                                (tx['receiverName'] ?? '')
+                                                (tx['counterpartyName'] ??
+                                                        tx['receiverName'] ??
+                                                        '')
                                                     .toString();
+                                            final acc =
+                                                (tx['counterpartyAccount'] ??
+                                                        tx['receiverAccount'] ??
+                                                        '')
+                                                    .toString();
+                                            final toBank =
+                                                (tx['toBankCode'] ?? '')
+                                                    .toString()
+                                                    .toUpperCase();
+                                            final bankTag =
+                                                toBank.isNotEmpty &&
+                                                    toBank != 'MYBANK'
+                                                ? ' ($toBank)'
+                                                : '';
                                             title =
-                                                '${AppStrings.tr(context, 'tx_transfer_to')} ${name.isNotEmpty ? name : tx['receiverAccount']}';
-                                            leadingIcon = Icons.arrow_upward;
+                                                '${AppStrings.tr(context, 'tx_transfer_to')} ${name.isNotEmpty ? name : acc}$bankTag';
+                                            leadingIcon = type == 'qr_payment'
+                                                ? Icons.qr_code_scanner_rounded
+                                                : Icons.arrow_upward;
                                           } else {
                                             final name =
-                                                (tx['senderName'] ?? '')
+                                                (tx['counterpartyName'] ??
+                                                        tx['senderName'] ??
+                                                        '')
                                                     .toString();
+                                            final acc =
+                                                (tx['counterpartyAccount'] ??
+                                                        tx['senderAccount'] ??
+                                                        '')
+                                                    .toString();
+                                            final fromBank =
+                                                (tx['fromBankCode'] ?? '')
+                                                    .toString()
+                                                    .toUpperCase();
+                                            final bankTag =
+                                                fromBank.isNotEmpty &&
+                                                    fromBank != 'MYBANK'
+                                                ? ' ($fromBank)'
+                                                : '';
                                             title =
-                                                '${AppStrings.tr(context, 'tx_received_from')} ${name.isNotEmpty ? name : tx['senderAccount']}';
+                                                '${AppStrings.tr(context, 'tx_received_from')} ${name.isNotEmpty ? name : acc}$bankTag';
                                             leadingIcon = Icons.arrow_downward;
                                           }
                                         }

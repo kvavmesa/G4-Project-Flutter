@@ -65,6 +65,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
         type == 'card_payment' ||
         type == 'savings_in' ||
         type == 'fixed_deposit_open' ||
+        type == 'transfer_out' ||
+        type == 'qr_payment' ||
         (type == 'transfer' && tx['senderId'] == uid);
   }
 
@@ -74,7 +76,29 @@ class _HistoryScreenState extends State<HistoryScreen> {
         type == 'savings_out' ||
         type == 'cashback' ||
         type == 'fixed_deposit_close' ||
+        type == 'transfer_in' ||
         (type == 'transfer' && tx['senderId'] != uid);
+  }
+
+  double _txAmount(Map<String, dynamic> tx) {
+    final rawAmt = tx['amount'];
+    if (rawAmt is num) return rawAmt.toDouble();
+    final minor = tx['amountMinor'];
+    if (minor is num) return minor.toDouble() / 100.0;
+    return 0.0;
+  }
+
+  String? _interbankPartnerCode(Map<String, dynamic> tx, bool isOutgoing) {
+    final dir = (tx['direction'] ?? '').toString().toLowerCase();
+    final fromBank = (tx['fromBankCode'] ?? '').toString().trim().toUpperCase();
+    final toBank = (tx['toBankCode'] ?? '').toString().trim().toUpperCase();
+    if (dir == 'interbank') {
+      final partner = isOutgoing ? toBank : fromBank;
+      if (partner.isNotEmpty && partner != 'MYBANK') return partner;
+    }
+    if (fromBank.isNotEmpty && fromBank != 'MYBANK') return fromBank;
+    if (toBank.isNotEmpty && toBank != 'MYBANK') return toBank;
+    return null;
   }
 
   bool _matchesCurrency(Map<String, dynamic> tx) {
@@ -102,6 +126,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final fields = [
       tx['receiverName'],
       tx['senderName'],
+      tx['counterpartyName'],
+      tx['counterpartyAccount'],
+      tx['fromBankCode'],
+      tx['toBankCode'],
+      tx['reference'],
       tx['receiverAccount'],
       tx['senderAccount'],
       tx['provider'],
@@ -140,18 +169,29 @@ class _HistoryScreenState extends State<HistoryScreen> {
       return 'Savings Withdraw: ${_pdfSafe((tx['provider'] ?? '').toString())}';
     }
     if (isOut) {
-      final acc = (tx['receiverAccount'] ?? '').toString();
+      final acc = (tx['counterpartyAccount'] ?? tx['receiverAccount'] ?? '')
+          .toString();
       final name = _pdfSafe(
-        (tx['receiverName'] ?? '').toString(),
+        (tx['counterpartyName'] ?? tx['receiverName'] ?? '').toString(),
         fallback: '',
       );
-      return name.isNotEmpty ? 'Transfer to $name ($acc)' : 'Transfer to $acc';
-    } else {
-      final acc = (tx['senderAccount'] ?? '').toString();
-      final name = _pdfSafe((tx['senderName'] ?? '').toString(), fallback: '');
+      final bank = _interbankPartnerCode(tx, true);
+      final suffix = bank != null ? ' [$bank]' : '';
       return name.isNotEmpty
-          ? 'Received from $name ($acc)'
-          : 'Received from $acc';
+          ? 'Transfer to $name ($acc)$suffix'
+          : 'Transfer to $acc$suffix';
+    } else {
+      final acc = (tx['counterpartyAccount'] ?? tx['senderAccount'] ?? '')
+          .toString();
+      final name = _pdfSafe(
+        (tx['counterpartyName'] ?? tx['senderName'] ?? '').toString(),
+        fallback: '',
+      );
+      final bank = _interbankPartnerCode(tx, false);
+      final suffix = bank != null ? ' [$bank]' : '';
+      return name.isNotEmpty
+          ? 'Received from $name ($acc)$suffix'
+          : 'Received from $acc$suffix';
     }
   }
 
@@ -711,8 +751,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
             for (final doc in filteredDocs) {
               final tx = doc.data() as Map<String, dynamic>;
+              if ((tx['status'] ?? 'success').toString() == 'failed') continue;
               final type = (tx['type'] ?? 'transfer').toString();
-              final amount = ((tx['amount'] ?? 0) as num).toDouble();
+              final amount = _txAmount(tx);
 
               if (type == 'exchange') {
                 final fromCur = (tx['fromCurrency'] ?? 'USD').toString();
@@ -1014,10 +1055,16 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                   .toString();
                               final currency = (tx['currency'] ?? 'USD')
                                   .toString();
-                              final amount = ((tx['amount'] ?? 0) as num)
-                                  .toDouble();
+                              final amount = _txAmount(tx);
                               final isOutgoing = _isOutgoingTx(tx, uid);
                               final isExchange = type == 'exchange';
+                              final partnerBank = _interbankPartnerCode(
+                                tx,
+                                isOutgoing,
+                              );
+                              final txStatus = (tx['status'] ?? 'success')
+                                  .toString()
+                                  .toLowerCase();
 
                               String title;
                               String subAccount = '';
@@ -1041,9 +1088,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                     ? '+${_formatKhr(received)}'
                                     : '+\$${received.toStringAsFixed(2)}';
                               } else {
-                                color = isOutgoing
-                                    ? Colors.redAccent
-                                    : Colors.green;
+                                color = txStatus == 'failed'
+                                    ? Colors.grey
+                                    : (isOutgoing
+                                          ? Colors.redAccent
+                                          : Colors.green);
                                 final amtStr = currency == 'KHR'
                                     ? _formatKhr(amount)
                                     : '\$${amount.toStringAsFixed(2)}';
@@ -1099,19 +1148,36 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                       '${_txt(isEn, 'ដកពីសន្សំ', 'Savings Out')} ${tx['provider'] ?? ''}';
                                   icon = Icons.savings_outlined;
                                 } else if (isOutgoing) {
-                                  final name = (tx['receiverName'] ?? '')
-                                      .toString();
-                                  final acc = (tx['receiverAccount'] ?? '')
-                                      .toString();
+                                  final name =
+                                      (tx['counterpartyName'] ??
+                                              tx['receiverName'] ??
+                                              '')
+                                          .toString();
+                                  final acc =
+                                      (tx['counterpartyAccount'] ??
+                                              tx['receiverAccount'] ??
+                                              '')
+                                          .toString();
+                                  final prefix = type == 'qr_payment'
+                                      ? _txt(isEn, 'ស្កេន KHQR', 'QR Pay')
+                                      : _txt(isEn, 'ផ្ទេរទៅ', 'To');
                                   title =
-                                      '${_txt(isEn, 'ផ្ទេរទៅ', 'To')} ${name.isNotEmpty ? name : acc}';
+                                      '$prefix ${name.isNotEmpty ? name : acc}';
                                   subAccount = acc;
-                                  icon = Icons.arrow_upward_rounded;
+                                  icon = type == 'qr_payment'
+                                      ? Icons.qr_code_scanner_rounded
+                                      : Icons.arrow_upward_rounded;
                                 } else {
-                                  final name = (tx['senderName'] ?? '')
-                                      .toString();
-                                  final acc = (tx['senderAccount'] ?? '')
-                                      .toString();
+                                  final name =
+                                      (tx['counterpartyName'] ??
+                                              tx['senderName'] ??
+                                              '')
+                                          .toString();
+                                  final acc =
+                                      (tx['counterpartyAccount'] ??
+                                              tx['senderAccount'] ??
+                                              '')
+                                          .toString();
                                   title =
                                       '${_txt(isEn, 'ទទួលពី', 'From')} ${name.isNotEmpty ? name : acc}';
                                   subAccount = acc;
@@ -1119,7 +1185,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                 }
                               }
 
-                              final dateStr = _formatDate(tx['timestamp']);
+                              final dateStr = _formatDate(
+                                tx['timestamp'] ?? tx['createdAt'],
+                              );
                               final subtitle = subAccount.isNotEmpty
                                   ? '$subAccount • $dateStr'
                                   : dateStr;
@@ -1149,20 +1217,55 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                     ),
                                     child: Icon(icon, color: color, size: 20),
                                   ),
-                                  title: Text(
-                                    title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 14,
-                                    ),
+                                  title: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: 14,
+                                          ),
+                                        ),
+                                      ),
+                                      if (partnerBank != null) ...[
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: const Color(
+                                              0xFF0D9488,
+                                            ).withValues(alpha: 0.14),
+                                            borderRadius: BorderRadius.circular(
+                                              6,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            partnerBank,
+                                            style: const TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.bold,
+                                              color: Color(0xFF0D9488),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
                                   ),
                                   subtitle: Text(
-                                    subtitle,
-                                    style: const TextStyle(
+                                    txStatus == 'failed'
+                                        ? '$subtitle • FAILED'
+                                        : subtitle,
+                                    style: TextStyle(
                                       fontSize: 11.5,
-                                      color: Colors.grey,
+                                      color: txStatus == 'failed'
+                                          ? Colors.redAccent
+                                          : Colors.grey,
                                     ),
                                   ),
                                   trailing: Column(

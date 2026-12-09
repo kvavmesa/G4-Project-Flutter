@@ -130,7 +130,9 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
     final tx = widget.tx;
     final type = (tx['type'] ?? 'transfer').toString();
     final currency = (tx['currency'] ?? 'USD').toString();
-    final amount = ((tx['amount'] ?? 0) as num).toDouble();
+    final amount = tx['amount'] is num
+        ? (tx['amount'] as num).toDouble()
+        : (((tx['amountMinor'] ?? 0) as num).toDouble() / 100.0);
 
     final isOutgoing =
         type == 'withdraw' ||
@@ -138,6 +140,8 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
         type == 'bill' ||
         type == 'card_payment' ||
         type == 'savings_in' ||
+        type == 'transfer_out' ||
+        type == 'qr_payment' ||
         (type == 'transfer' && tx['senderId'] == widget.currentUid);
 
     String amountDisplay;
@@ -183,19 +187,47 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
       case 'savings_out':
         typeLabel = _txt(isEn, 'ដកប្រាក់សន្សំ', 'Savings Withdrawal');
         break;
+      case 'qr_payment':
+        typeLabel = _txt(isEn, 'ទូទាត់ KHQR ឆ្លងធនាគារ', 'Interbank KHQR Payment');
+        break;
+      case 'transfer_out':
+        typeLabel = _txt(isEn, 'ផ្ទេរប្រាក់ឆ្លងធនាគារចេញ', 'Interbank Transfer Out');
+        break;
+      case 'transfer_in':
+        typeLabel = _txt(isEn, 'ទទួលប្រាក់ឆ្លងធនាគារចូល', 'Interbank Transfer In');
+        break;
       default:
         typeLabel = isOutgoing
             ? _txt(isEn, 'ផ្ទេរប្រាក់ចេញ', 'Money Transfer')
             : _txt(isEn, 'ទទួលប្រាក់ចូល', 'Money Received');
     }
 
-    final senderName = (tx['senderName'] ?? '').toString();
-    final senderAcc = (tx['senderAccount'] ?? '').toString();
-    final receiverName = (tx['receiverName'] ?? tx['provider'] ?? '')
+    final fromBank = (tx['fromBankCode'] ?? '').toString().trim().toUpperCase();
+    final toBank = (tx['toBankCode'] ?? '').toString().trim().toUpperCase();
+    final reference = (tx['reference'] ?? '').toString().trim();
+    final partnerBank = isOutgoing
+        ? (toBank.isNotEmpty && toBank != 'MYBANK' ? toBank : '')
+        : (fromBank.isNotEmpty && fromBank != 'MYBANK' ? fromBank : '');
+
+    final senderName = (tx['senderName'] ??
+            (!isOutgoing ? tx['counterpartyName'] : '') ??
+            '')
         .toString();
-    final receiverAcc = (tx['receiverAccount'] ?? '').toString();
+    final senderAcc = (tx['senderAccount'] ??
+            (!isOutgoing ? tx['counterpartyAccount'] : '') ??
+            '')
+        .toString();
+    final receiverName = (tx['receiverName'] ??
+            (isOutgoing ? tx['counterpartyName'] : '') ??
+            tx['provider'] ??
+            '')
+        .toString();
+    final receiverAcc = (tx['receiverAccount'] ??
+            (isOutgoing ? tx['counterpartyAccount'] : '') ??
+            '')
+        .toString();
     final note = (tx['note'] ?? '').toString();
-    final dateStr = _formatTimestamp(tx['timestamp']);
+    final dateStr = _formatTimestamp(tx['timestamp'] ?? tx['createdAt']);
 
     return Scaffold(
       appBar: AppBar(
@@ -303,10 +335,18 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
                                 const Divider(color: Color(0xFFE2E8F0)),
                                 _buildRow(
                                   _txt(isEn, 'លេខយោង (Ref ID)', 'Reference ID'),
-                                  widget.txId.length > 14
-                                      ? widget.txId.substring(0, 14)
-                                      : widget.txId,
+                                  reference.isNotEmpty
+                                      ? reference
+                                      : (widget.txId.length > 14
+                                            ? widget.txId.substring(0, 14)
+                                            : widget.txId),
                                 ),
+                                if (partnerBank.isNotEmpty)
+                                  _buildRow(
+                                    _txt(isEn, 'ធនាគារដៃគូ', 'Partner Bank'),
+                                    partnerBank,
+                                    boldValue: true,
+                                  ),
                                 _buildRow(
                                   _txt(isEn, 'កាលបរិច្ឆេទ', 'Date & Time'),
                                   dateStr,

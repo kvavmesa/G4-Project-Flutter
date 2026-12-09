@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from "firebase/auth";
 import {
   addDoc,
@@ -12,28 +12,42 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  setDoc,
   updateDoc,
 } from "firebase/firestore";
 import {
   Activity,
   ArrowDownLeft,
+  ArrowLeftRight,
   ArrowUpRight,
   Award,
+  BadgeCheck,
+  Ban,
   BellRing,
   Building2,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
   DollarSign,
   Download,
   Eye,
   KeyRound,
   Lock,
   LogOut,
+  Moon,
   PieChart,
   PlusCircle,
+  RefreshCw,
+  Save,
+  Scale,
   Search,
   Send,
+  Settings,
+  ShieldAlert,
   ShieldCheck,
   Smartphone,
   Snowflake,
+  Sun,
   Trash2,
   TrendingUp,
   Unlock,
@@ -47,8 +61,21 @@ import { auth, db } from "./firebase";
 
 const EMAIL_DOMAIN = "mybank.com";
 
+const DEFAULT_BANK_CONFIG = {
+  usdToKhrBuy: 4050,
+  usdToKhrSell: 4100,
+  fdRate3m: 4.5,
+  fdRate6m: 5.5,
+  fdRate12m: 7.5,
+  defaultDailyLimitUsd: 5000,
+  maintenanceMode: false,
+};
+
 const TX_TYPE_META = {
   transfer: { label: "ផ្ទេរប្រាក់ (Transfer)", color: "#0284c7" },
+  transfer_out: { label: "ផ្ទេរឆ្លងធនាគារចេញ (Interbank Out)", color: "#0d9488" },
+  transfer_in: { label: "ទទួលឆ្លងធនាគារចូល (Interbank In)", color: "#16a34a" },
+  qr_payment: { label: "ទូទាត់ KHQR ឆ្លងធនាគារ", color: "#0891b2" },
   deposit: { label: "ដាក់ប្រាក់ (Deposit)", color: "#16a34a" },
   withdraw: { label: "ដកប្រាក់ (Withdraw)", color: "#dc2626" },
   exchange: { label: "ប្តូរប្រាក់ (FX Exchange)", color: "#7c3aed" },
@@ -60,6 +87,24 @@ const TX_TYPE_META = {
   card_payment: { label: "ទូទាត់តាមកាត (Card Payment)", color: "#4f46e5" },
 };
 
+const AUDIT_ACTION_META = {
+  DEPOSIT: { label: "ដាក់ប្រាក់ (Deposit)", badgeClass: "badge-active" },
+  WITHDRAW: { label: "ដកប្រាក់ (Withdraw)", badgeClass: "badge-khr" },
+  FREEZE_CARD: { label: "បង្កកកាត (Freeze Card)", badgeClass: "badge-frozen" },
+  UNFREEZE_CARD: { label: "បើកកាតវិញ (Unfreeze Card)", badgeClass: "badge-active" },
+  SUSPEND_ACCOUNT: { label: "ផ្អាកគណនី (Suspend)", badgeClass: "badge-suspended" },
+  UNSUSPEND_ACCOUNT: { label: "បើកគណនីវិញ (Unsuspend)", badgeClass: "badge-active" },
+  VERIFY_KYC: { label: "បញ្ជាក់ KYC Verified", badgeClass: "badge-kyc" },
+  REVOKE_KYC: { label: "ដកស្លាក KYC", badgeClass: "badge-frozen" },
+  UPDATE_DAILY_LIMIT: { label: "កែកម្រិតផ្ទេរប្រចាំថ្ងៃ", badgeClass: "badge-usd" },
+  RESET_PIN: { label: "កំណត់ PIN ថ្មី (Reset PIN)", badgeClass: "badge-frozen" },
+  PROMOTE_ADMIN: { label: "តម្លើងជា Admin", badgeClass: "badge-admin" },
+  DEMOTE_ADMIN: { label: "ដកសិទ្ធិ Admin", badgeClass: "badge-khr" },
+  PUBLISH_ANNOUNCEMENT: { label: "បង្ហោះសេចក្តីប្រកាស", badgeClass: "badge-usd" },
+  DELETE_ANNOUNCEMENT: { label: "លុបសេចក្តីប្រកាស", badgeClass: "badge-khr" },
+  UPDATE_SETTINGS: { label: "កែការកំណត់ធនាគារ", badgeClass: "badge-admin" },
+};
+
 function formatKhr(amount) {
   return `${Math.round(Number(amount || 0)).toLocaleString("en-US")} ៛`;
 }
@@ -67,6 +112,19 @@ function formatKhr(amount) {
 function formatDate(ts) {
   if (!ts || !ts.toDate) return "-";
   const d = ts.toDate();
+  return d.toLocaleString("en-GB", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function formatIsoDate(isoStr) {
+  if (!isoStr) return "-";
+  const d = new Date(isoStr);
+  if (isNaN(d.getTime())) return "-";
   return d.toLocaleString("en-GB", {
     day: "2-digit",
     month: "2-digit",
@@ -94,22 +152,48 @@ export default function App() {
   const [adminProfile, setAdminProfile] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
 
+  // Dark Mode state (persisted in localStorage)
+  const [darkMode, setDarkMode] = useState(() => {
+    try {
+      return localStorage.getItem("mybank_admin_theme") === "dark";
+    } catch {
+      return false;
+    }
+  });
+
   // Login form state
   const [phoneInput, setPhoneInput] = useState("");
   const [passwordInput, setPasswordInput] = useState("");
   const [loginError, setLoginError] = useState("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  // Active Page/Tab: analytics | transactions | users | announcements
+  // Active Tab: analytics | transactions | interbank | users | announcements | audit | settings
   const [activeTab, setActiveTab] = useState("analytics");
   const [usersList, setUsersList] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [announcements, setAnnouncements] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
+
+  // Bank Settings (Firestore: settings/bank_config)
+  const [bankConfig, setBankConfig] = useState(DEFAULT_BANK_CONFIG);
+  const [configMeta, setConfigMeta] = useState({ updatedAt: null, updatedBy: "" });
+  const [isSavingConfig, setIsSavingConfig] = useState(false);
+
+  // Inter-Bank Clearing (Firestore real-time) state
+  const [interbankDirFilter, setInterbankDirFilter] = useState("ALL");
+  const [interbankStatusFilter, setInterbankStatusFilter] = useState("ALL");
+  const [interbankSearch, setInterbankSearch] = useState("");
+  const [lastInterbankSync, setLastInterbankSync] = useState(null);
 
   // Filters & Search
   const [userSearch, setUserSearch] = useState("");
   const [txCurrencyFilter, setTxCurrencyFilter] = useState("ALL");
+  const [txTypeFilter, setTxTypeFilter] = useState("ALL");
+  const [txDateFrom, setTxDateFrom] = useState("");
+  const [txDateTo, setTxDateTo] = useState("");
   const [txSearch, setTxSearch] = useState("");
+  const [auditActionFilter, setAuditActionFilter] = useState("ALL");
+  const [auditSearch, setAuditSearch] = useState("");
 
   // Quick Deposit Modal state
   const [depositTarget, setDepositTarget] = useState(null);
@@ -125,6 +209,8 @@ export default function App() {
   const [withdrawAmount, setWithdrawAmount] = useState("");
   const [withdrawNote, setWithdrawNote] = useState("");
   const [isWithdrawing, setIsWithdrawing] = useState(false);
+  const [dailyLimitInput, setDailyLimitInput] = useState("");
+  const [isSavingLimit, setIsSavingLimit] = useState(false);
 
   // Announcement form state
   const [tag, setTag] = useState("សេចក្តីប្រកាស");
@@ -134,6 +220,45 @@ export default function App() {
   const [bodyEn, setBodyEn] = useState("");
   const [isPublishing, setIsPublishing] = useState(false);
   const [statusBanner, setStatusBanner] = useState("");
+
+  // Sync Dark Mode class to document.body
+  useEffect(() => {
+    document.body.classList.toggle("dark-mode", darkMode);
+    try {
+      localStorage.setItem("mybank_admin_theme", darkMode ? "dark" : "light");
+    } catch {
+      // ignore storage error
+    }
+  }, [darkMode]);
+
+  // Admin Audit Log Helper
+  async function logAdminAction({
+    action,
+    targetName,
+    targetUid = "",
+    details = "",
+  }) {
+    if (!user) return;
+    try {
+      await addDoc(collection(db, "admin_logs"), {
+        adminUid: user.uid,
+        adminName: adminProfile?.fullName || user.email || "Admin",
+        adminEmail: user.email || "",
+        action,
+        targetName: targetName || "-",
+        targetUid,
+        details,
+        timestamp: serverTimestamp(),
+      });
+    } catch (err) {
+      console.warn("Failed to write admin_logs:", err);
+    }
+  }
+
+  // Refresh timestamp for Inter-Bank Hub (data streams live from Firestore)
+  const fetchInterbankClearing = useCallback(() => {
+    setLastInterbankSync(new Date());
+  }, []);
 
   // Admin Role Gate
   useEffect(() => {
@@ -172,23 +297,22 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Load real-time collections when authenticated as admin
+  // Load real-time Firestore collections when authenticated as admin
   useEffect(() => {
     if (!user) return;
 
     const unsubUsers = onSnapshot(collection(db, "users"), (snap) => {
-      const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      setUsersList(items);
+      setUsersList(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
     });
 
     const txQuery = query(
       collection(db, "transactions"),
       orderBy("timestamp", "desc"),
-      limit(200)
+      limit(300)
     );
     const unsubTx = onSnapshot(txQuery, (snap) => {
-      const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      setTransactions(items);
+      setTransactions(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      setLastInterbankSync(new Date());
     });
 
     const annQuery = query(
@@ -197,14 +321,57 @@ export default function App() {
       limit(30)
     );
     const unsubAnn = onSnapshot(annQuery, (snap) => {
-      const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      setAnnouncements(items);
+      setAnnouncements(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
     });
+
+    const auditQuery = query(
+      collection(db, "admin_logs"),
+      orderBy("timestamp", "desc"),
+      limit(150)
+    );
+    const unsubAudit = onSnapshot(
+      auditQuery,
+      (snap) => {
+        setAuditLogs(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      },
+      () => {
+        setAuditLogs([]);
+      }
+    );
+
+    const unsubSettings = onSnapshot(
+      doc(db, "settings", "bank_config"),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          setBankConfig({
+            usdToKhrBuy: Number(data.usdToKhrBuy ?? DEFAULT_BANK_CONFIG.usdToKhrBuy),
+            usdToKhrSell: Number(data.usdToKhrSell ?? DEFAULT_BANK_CONFIG.usdToKhrSell),
+            fdRate3m: Number(data.fdRate3m ?? DEFAULT_BANK_CONFIG.fdRate3m),
+            fdRate6m: Number(data.fdRate6m ?? DEFAULT_BANK_CONFIG.fdRate6m),
+            fdRate12m: Number(data.fdRate12m ?? DEFAULT_BANK_CONFIG.fdRate12m),
+            defaultDailyLimitUsd: Number(
+              data.defaultDailyLimitUsd ?? DEFAULT_BANK_CONFIG.defaultDailyLimitUsd
+            ),
+            maintenanceMode: Boolean(data.maintenanceMode),
+          });
+          setConfigMeta({
+            updatedAt: data.updatedAt || null,
+            updatedBy: data.updatedBy || "",
+          });
+        }
+      },
+      () => {
+        // fallback to default config if rules block
+      }
+    );
 
     return () => {
       unsubUsers();
       unsubTx();
       unsubAnn();
+      unsubAudit();
+      unsubSettings();
     };
   }, [user]);
 
@@ -242,23 +409,219 @@ export default function App() {
     [usersList, selectedUserId]
   );
 
+  function openCustomerDetail(u) {
+    setSelectedUserId(u.id);
+    setWithdrawCurrency("USD");
+    setWithdrawAmount("");
+    setWithdrawNote("");
+    setDailyLimitInput(
+      u.dailyTransferLimitUsd !== undefined && u.dailyTransferLimitUsd !== null
+        ? String(u.dailyTransferLimitUsd)
+        : "0"
+    );
+  }
+
   const stats = useMemo(() => {
     let totalUsd = 0;
     let totalKhr = 0;
     let frozenCards = 0;
+    let suspendedUsers = 0;
+    let kycCount = 0;
     for (const u of usersList) {
       totalUsd += Number(u.balance || 0);
       totalKhr += Number(u.balanceKhr || 0);
       if (u.virtualCardFrozen) frozenCards++;
+      if (u.isSuspended) suspendedUsers++;
+      if (u.kycVerified) kycCount++;
     }
     return {
       totalUsers: usersList.length,
       totalUsd,
       totalKhr,
       frozenCards,
+      suspendedUsers,
+      kycCount,
       totalTx: transactions.length,
     };
   }, [usersList, transactions]);
+
+  // Derive Inter-Bank transactions from real-time Firestore `transactions`
+  const interbankList = useMemo(() => {
+    return transactions
+      .filter((tx) => {
+        const dir = String(tx.direction || "").toLowerCase();
+        const type = String(tx.type || "").toLowerCase();
+        const fromBank = String(tx.fromBankCode || "").toUpperCase();
+        const toBank = String(tx.toBankCode || "").toUpperCase();
+        const senderId = String(tx.senderId || "");
+        const receiverId = String(tx.receiverId || "");
+        return (
+          dir === "interbank" ||
+          type === "transfer_in" ||
+          type === "transfer_out" ||
+          type === "qr_payment" ||
+          (fromBank && fromBank !== "MYBANK") ||
+          (toBank && toBank !== "MYBANK") ||
+          senderId === "FRIENDBANK" ||
+          senderId === "DEMOBANK" ||
+          receiverId.startsWith("FRIENDBANK:") ||
+          receiverId.startsWith("DEMOBANK:")
+        );
+      })
+      .map((tx) => {
+        const type = String(tx.type || "").toLowerCase();
+        const receiverId = String(tx.receiverId || "");
+        const senderId = String(tx.senderId || "");
+        const isInbound =
+          type === "transfer_in" ||
+          senderId === "FRIENDBANK" ||
+          senderId === "DEMOBANK" ||
+          (tx.fromBankCode && String(tx.fromBankCode).toUpperCase() !== "MYBANK");
+
+        const fromBank = String(
+          tx.fromBankCode ||
+          (isInbound
+            ? senderId === "FRIENDBANK"
+              ? "FRIENDBANK"
+              : "DEMOBANK"
+            : "MYBANK")
+        ).toUpperCase();
+
+        const toBank = String(
+          tx.toBankCode ||
+          (!isInbound
+            ? receiverId.includes(":")
+              ? receiverId.split(":")[0]
+              : "DEMOBANK"
+            : "MYBANK")
+        ).toUpperCase();
+
+        const rawAmount =
+          typeof tx.amount === "number"
+            ? tx.amount
+            : Number(tx.amountMinor || 0) / 100;
+
+        const rawStatus = String(tx.status || "success").toUpperCase();
+        const ts = tx.timestamp || tx.createdAt;
+        const createdIso =
+          ts && typeof ts.toDate === "function"
+            ? ts.toDate().toISOString()
+            : typeof ts === "string"
+              ? ts
+              : "";
+
+        return {
+          id: tx.id,
+          tx_ref: tx.reference || tx.id.slice(0, 12).toUpperCase(),
+          from_bank: fromBank,
+          to_bank: toBank,
+          sender_name:
+            tx.senderName ||
+            (isInbound ? tx.counterpartyName : "My Bank Customer") ||
+            "-",
+          sender_account:
+            tx.senderAccount || (isInbound ? tx.counterpartyAccount : "") || "-",
+          to_account:
+            tx.receiverAccount || (!isInbound ? tx.counterpartyAccount : "") || "-",
+          to_name:
+            tx.receiverName || (!isInbound ? tx.counterpartyName : "") || "",
+          amount: rawAmount,
+          currency: String(tx.currency || "USD").toUpperCase(),
+          status: rawStatus === "COMPLETED" ? "SUCCESS" : rawStatus,
+          note: tx.note || "",
+          created_at: createdIso,
+        };
+      });
+  }, [transactions]);
+
+  // Inter-Bank Settlement Statistics (MYBANK <-> DEMOBANK)
+  const interbankStats = useMemo(() => {
+    let outUsd = 0;
+    let outKhr = 0;
+    let outCount = 0;
+    let inUsd = 0;
+    let inKhr = 0;
+    let inCount = 0;
+    let pendingCount = 0;
+
+    for (const item of interbankList) {
+      const fromBank = String(item.from_bank || "").toUpperCase();
+      const toBank = String(item.to_bank || "").toUpperCase();
+      const cur = String(item.currency || "USD").toUpperCase();
+      const amt = Number(item.amount || 0);
+      const status = String(item.status || "SUCCESS").toUpperCase();
+
+      if (status === "PENDING") pendingCount += 1;
+      if (status === "FAILED") continue;
+
+      if (fromBank === "MYBANK") {
+        outCount += 1;
+        if (cur === "KHR") outKhr += amt;
+        else outUsd += amt;
+      } else if (toBank === "MYBANK") {
+        inCount += 1;
+        if (cur === "KHR") inKhr += amt;
+        else inUsd += amt;
+      }
+    }
+
+    return {
+      total: interbankList.length,
+      outUsd,
+      outKhr,
+      outCount,
+      inUsd,
+      inKhr,
+      inCount,
+      netUsd: inUsd - outUsd,
+      netKhr: inKhr - outKhr,
+      pendingCount,
+    };
+  }, [interbankList]);
+
+  const filteredInterbank = useMemo(() => {
+    const q = interbankSearch.trim().toLowerCase();
+    return interbankList.filter((item) => {
+      const fromBank = String(item.from_bank || "").toUpperCase();
+      const toBank = String(item.to_bank || "").toUpperCase();
+      const status = String(item.status || "SUCCESS").toUpperCase();
+
+      if (interbankDirFilter === "OUT" && fromBank !== "MYBANK") return false;
+      if (interbankDirFilter === "IN" && toBank !== "MYBANK") return false;
+      if (interbankStatusFilter !== "ALL" && status !== interbankStatusFilter) {
+        return false;
+      }
+
+      if (!q) return true;
+      return [
+        item.tx_ref,
+        item.from_bank,
+        item.to_bank,
+        item.sender_name,
+        item.sender_account,
+        item.to_name,
+        item.to_account,
+        item.note,
+      ].some((v) => String(v || "").toLowerCase().includes(q));
+    });
+  }, [interbankList, interbankDirFilter, interbankStatusFilter, interbankSearch]);
+
+  const filteredAuditLogs = useMemo(() => {
+    const q = auditSearch.trim().toLowerCase();
+    return auditLogs.filter((log) => {
+      if (auditActionFilter !== "ALL" && log.action !== auditActionFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return [
+        log.adminName,
+        log.adminEmail,
+        log.action,
+        log.targetName,
+        log.details,
+      ].some((v) => String(v || "").toLowerCase().includes(q));
+    });
+  }, [auditLogs, auditActionFilter, auditSearch]);
 
   const analytics = useMemo(() => {
     const typeMap = {};
@@ -347,6 +710,15 @@ export default function App() {
     };
   }, [transactions]);
 
+  // Distinct transaction types for dropdown filter
+  const availableTxTypes = useMemo(() => {
+    const types = new Set(Object.keys(TX_TYPE_META));
+    for (const tx of transactions) {
+      if (tx.type) types.add(String(tx.type).toLowerCase());
+    }
+    return Array.from(types);
+  }, [transactions]);
+
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
     if (!q) return usersList;
@@ -357,17 +729,48 @@ export default function App() {
     );
   }, [usersList, userSearch]);
 
+  const adminUsers = useMemo(
+    () => filteredUsers.filter((u) => String(u.role || "").toLowerCase() === "admin"),
+    [filteredUsers]
+  );
+
+  const customerUsers = useMemo(
+    () => filteredUsers.filter((u) => String(u.role || "").toLowerCase() !== "admin"),
+    [filteredUsers]
+  );
+
+  // Filtered Transactions (Currency + Type + Date Range + Search)
   const filteredTransactions = useMemo(() => {
     const q = txSearch.trim().toLowerCase();
+    const fromDate = txDateFrom ? new Date(`${txDateFrom}T00:00:00`) : null;
+    const toDate = txDateTo ? new Date(`${txDateTo}T23:59:59.999`) : null;
+
     return transactions.filter((tx) => {
       if (txCurrencyFilter !== "ALL") {
         const cur = String(tx.currency || "USD").toUpperCase();
         const fromCur = String(tx.fromCurrency || "").toUpperCase();
         const toCur = String(tx.toCurrency || "").toUpperCase();
-        if (cur !== txCurrencyFilter && fromCur !== txCurrencyFilter && toCur !== txCurrencyFilter) {
+        if (
+          cur !== txCurrencyFilter &&
+          fromCur !== txCurrencyFilter &&
+          toCur !== txCurrencyFilter
+        ) {
           return false;
         }
       }
+
+      if (txTypeFilter !== "ALL") {
+        const typeStr = String(tx.type || "transfer").toLowerCase();
+        if (typeStr !== txTypeFilter) return false;
+      }
+
+      if (fromDate || toDate) {
+        const txDt = tx.timestamp && tx.timestamp.toDate ? tx.timestamp.toDate() : null;
+        if (!txDt) return false;
+        if (fromDate && txDt < fromDate) return false;
+        if (toDate && txDt > toDate) return false;
+      }
+
       if (!q) return true;
       return [
         tx.senderName,
@@ -378,9 +781,24 @@ export default function App() {
         tx.note,
       ].some((v) => String(v || "").toLowerCase().includes(q));
     });
-  }, [transactions, txCurrencyFilter, txSearch]);
+  }, [transactions, txCurrencyFilter, txTypeFilter, txDateFrom, txDateTo, txSearch]);
 
-  // Export Transactions as Native Excel (.xlsx)
+  const hasActiveTxFilters =
+    txCurrencyFilter !== "ALL" ||
+    txTypeFilter !== "ALL" ||
+    txDateFrom !== "" ||
+    txDateTo !== "" ||
+    txSearch.trim() !== "";
+
+  function resetTxFilters() {
+    setTxCurrencyFilter("ALL");
+    setTxTypeFilter("ALL");
+    setTxDateFrom("");
+    setTxDateTo("");
+    setTxSearch("");
+  }
+
+  // Export Transactions as Excel (.xlsx)
   function handleExportTransactionsExcel() {
     const headers = [
       "ល.រ (No.)",
@@ -417,9 +835,12 @@ export default function App() {
       String(tx.id),
     ]);
 
-    const today = new Date().toISOString().slice(0, 10);
+    const dateTag =
+      txDateFrom || txDateTo
+        ? `${txDateFrom || "start"}_to_${txDateTo || "now"}`
+        : new Date().toISOString().slice(0, 10);
     downloadExcel(
-      `mybank-transactions-${today}.xlsx`,
+      `mybank-transactions-${dateTag}.xlsx`,
       "Transactions",
       headers,
       rows,
@@ -428,13 +849,65 @@ export default function App() {
     setStatusBanner(`បានទាញយកឯកសារ Excel ប្រតិបត្តិការចំនួន ${rows.length} ជួររួចរាល់!`);
   }
 
-  // Export Customers as Native Excel (.xlsx)
+  // Export Inter-Bank Clearing as Excel (.xlsx)
+  function handleExportInterbankExcel() {
+    const headers = [
+      "ល.រ (No.)",
+      "លេខយោង (Tx Ref)",
+      "ទិសដៅ (Direction)",
+      "ពីធនាគារ (From Bank)",
+      "ទៅធនាគារ (To Bank)",
+      "អ្នកផ្ញើ (Sender Name)",
+      "គណនីអ្នកផ្ញើ (Sender Account)",
+      "គណនីអ្នកទទួល (To Account)",
+      "ទឹកប្រាក់ (Amount)",
+      "រូបិយប័ណ្ណ (Currency)",
+      "ស្ថានភាព (Status)",
+      "កំណត់ចំណាំ (Note)",
+      "កាលបរិច្ឆេទ (Created At)",
+    ];
+    const colWidths = [8, 24, 18, 14, 14, 22, 18, 18, 15, 12, 14, 30, 20];
+
+    const rows = filteredInterbank.map((item, idx) => {
+      const fromBank = String(item.from_bank || "").toUpperCase();
+      const dir = fromBank === "MYBANK" ? "Outgoing (ចេញ)" : "Incoming (ចូល)";
+      return [
+        idx + 1,
+        String(item.tx_ref || "-"),
+        dir,
+        fromBank,
+        String(item.to_bank || "").toUpperCase(),
+        String(item.sender_name || "-"),
+        String(item.sender_account || "-"),
+        String(item.to_account || "-"),
+        Number(item.amount || 0),
+        String(item.currency || "USD").toUpperCase(),
+        String(item.status || "PENDING").toUpperCase(),
+        String(item.note || ""),
+        formatIsoDate(item.created_at),
+      ];
+    });
+
+    const today = new Date().toISOString().slice(0, 10);
+    downloadExcel(
+      `mybank-interbank-clearing-${today}.xlsx`,
+      "InterBankClearing",
+      headers,
+      rows,
+      colWidths
+    );
+    setStatusBanner(`បានទាញយកឯកសារ Excel ប្រតិបត្តិការឆ្លងធនាគារចំនួន ${rows.length} ជួររួចរាល់!`);
+  }
+
+  // Export Customers as Excel (.xlsx)
   function handleExportUsersExcel() {
     const headers = [
       "ល.រ (No.)",
       "ឈ្មោះអតិថិជន (Full Name)",
       "លេខទូរសព្ទ (Phone)",
       "តួនាទី (Role)",
+      "ស្ថានភាពគណនី (Account Status)",
+      "ផ្ទៀងផ្ទាត់អត្តសញ្ញាណ (KYC)",
       "លេខគណនី USD",
       "សមតុល្យ USD ($)",
       "លេខគណនី KHR",
@@ -445,13 +918,15 @@ export default function App() {
       "កូដណែនាំ (Referral Code)",
       "User UID",
     ];
-    const colWidths = [8, 22, 16, 12, 16, 16, 16, 18, 16, 18, 14, 18, 30];
+    const colWidths = [8, 22, 16, 12, 18, 16, 16, 16, 16, 18, 16, 18, 14, 18, 30];
 
     const rows = filteredUsers.map((u, idx) => [
       idx + 1,
       String(u.fullName || "-"),
       String(u.phone || "-"),
       String(u.role || "user").toUpperCase(),
+      u.isSuspended ? "Suspended (បានផ្អាក)" : "Active (ដំណើរការ)",
+      u.kycVerified ? "Verified (បានបញ្ជាក់)" : "Unverified",
       String(u.accountNumber || "-"),
       Number(u.balance || 0),
       String(u.accountNumberKhr || "-"),
@@ -472,6 +947,40 @@ export default function App() {
       colWidths
     );
     setStatusBanner(`បានទាញយកឯកសារ Excel បញ្ជីអតិថិជនចំនួន ${rows.length} គណនីរួចរាល់!`);
+  }
+
+  // Export Admin Audit Logs as Excel (.xlsx)
+  function handleExportAuditLogsExcel() {
+    const headers = [
+      "ល.រ (No.)",
+      "អ្នកគ្រប់គ្រង (Admin Name)",
+      "អ៊ីមែល (Admin Email)",
+      "សកម្មភាព (Action)",
+      "អតិថិជន / គោលដៅ (Target)",
+      "ព័ត៌មានលម្អិត (Details)",
+      "កាលបរិច្ឆេទ (Date & Time)",
+    ];
+    const colWidths = [8, 20, 24, 22, 22, 42, 20];
+
+    const rows = filteredAuditLogs.map((log, idx) => [
+      idx + 1,
+      String(log.adminName || "-"),
+      String(log.adminEmail || "-"),
+      AUDIT_ACTION_META[log.action]?.label || String(log.action || "-"),
+      String(log.targetName || "-"),
+      String(log.details || ""),
+      formatDate(log.timestamp),
+    ]);
+
+    const today = new Date().toISOString().slice(0, 10);
+    downloadExcel(
+      `mybank-admin-audit-logs-${today}.xlsx`,
+      "AdminAuditLogs",
+      headers,
+      rows,
+      colWidths
+    );
+    setStatusBanner(`បានទាញយកឯកសារ Excel កំណត់ត្រា Admin ចំនួន ${rows.length} ជួររួចរាល់!`);
   }
 
   async function handleLogin(e) {
@@ -505,11 +1014,154 @@ export default function App() {
     await updateDoc(doc(db, "users", targetUser.id), {
       virtualCardFrozen: nextState,
     });
+    await logAdminAction({
+      action: nextState ? "FREEZE_CARD" : "UNFREEZE_CARD",
+      targetName: targetUser.fullName || targetUser.phone || targetUser.id,
+      targetUid: targetUser.id,
+      details: nextState
+        ? `បង្កកកាតនិម្មិតរបស់គណនី ${targetUser.accountNumber || ""}`
+        : `បើកដំណើរការកាតនិម្មិតឡើងវិញ (${targetUser.accountNumber || ""})`,
+    });
     setStatusBanner(
       nextState
         ? `បានបង្កកកាតនិម្មិតរបស់ ${targetUser.fullName}`
         : `បានបើកដំណើរការកាតរបស់ ${targetUser.fullName} ឡើងវិញ`
     );
+  }
+
+  async function handleToggleSuspendAccount(targetUser) {
+    if (targetUser.id === user?.uid) {
+      alert("អ្នកមិនអាចផ្អាកគណនី Admin ខ្លួនឯងបានទេ!");
+      return;
+    }
+    const nextState = !targetUser.isSuspended;
+    const ok = confirm(
+      nextState
+        ? `តើអ្នកពិតជាចង់ផ្អាកគណនី "${targetUser.fullName}" ទាំងមូលបណ្តោះអាសន្នមែនទេ?\n(អតិថិជននឹងមិនអាចប្រើប្រាស់ ឬផ្ទេរប្រាក់បានទេ)`
+        : `បើកដំណើរការគណនី "${targetUser.fullName}" ឡើងវិញមែនទេ?`
+    );
+    if (!ok) return;
+
+    await updateDoc(doc(db, "users", targetUser.id), {
+      isSuspended: nextState,
+    });
+    await logAdminAction({
+      action: nextState ? "SUSPEND_ACCOUNT" : "UNSUSPEND_ACCOUNT",
+      targetName: targetUser.fullName || targetUser.phone || targetUser.id,
+      targetUid: targetUser.id,
+      details: nextState
+        ? `ផ្អាកគណនីទាំងមូលបណ្តោះអាសន្ន (${targetUser.accountNumber || ""})`
+        : `បើកដំណើរការគណនីឡើងវិញ (${targetUser.accountNumber || ""})`,
+    });
+    setStatusBanner(
+      nextState
+        ? `បានផ្អាកគណនីរបស់ ${targetUser.fullName} បណ្តោះអាសន្នរួចរាល់!`
+        : `បានបើកដំណើរការគណនីរបស់ ${targetUser.fullName} ឡើងវិញរួចរាល់!`
+    );
+  }
+
+  async function handleToggleKycVerified(targetUser) {
+    const nextState = !targetUser.kycVerified;
+    await updateDoc(doc(db, "users", targetUser.id), {
+      kycVerified: nextState,
+      kycVerifiedAt: nextState ? serverTimestamp() : null,
+    });
+    await logAdminAction({
+      action: nextState ? "VERIFY_KYC" : "REVOKE_KYC",
+      targetName: targetUser.fullName || targetUser.phone || targetUser.id,
+      targetUid: targetUser.id,
+      details: nextState
+        ? "បញ្ជាក់ផ្ទៀងផ្ទាត់អត្តសញ្ញាណ (KYC Verified)"
+        : "ដកស្លាក KYC Verified ពីគណនី",
+    });
+    setStatusBanner(
+      nextState
+        ? `បានបញ្ជាក់ KYC Verified ជូន ${targetUser.fullName} រួចរាល់!`
+        : `បានដកស្លាក KYC Verified ពី ${targetUser.fullName}`
+    );
+  }
+
+  async function handleUpdateDailyLimit(e) {
+    e.preventDefault();
+    if (!selectedUser) return;
+    const parsed = parseFloat(dailyLimitInput);
+    if (isNaN(parsed) || parsed < 0) {
+      alert("សូមបញ្ចូលចំនួនទឹកប្រាក់ត្រឹមត្រូវ (0 = គ្មានកំណត់)");
+      return;
+    }
+
+    setIsSavingLimit(true);
+    try {
+      await updateDoc(doc(db, "users", selectedUser.id), {
+        dailyTransferLimitUsd: parsed,
+      });
+      await logAdminAction({
+        action: "UPDATE_DAILY_LIMIT",
+        targetName: selectedUser.fullName || selectedUser.phone || selectedUser.id,
+        targetUid: selectedUser.id,
+        details:
+          parsed > 0
+            ? `កំណត់កម្រិតផ្ទេរប្រចាំថ្ងៃជា $${parsed.toFixed(0)} USD/ថ្ងៃ`
+            : "ដកកម្រិតផ្ទេរប្រចាំថ្ងៃ (គ្មានកំណត់)",
+      });
+      setStatusBanner(
+        parsed > 0
+          ? `បានកំណត់កម្រិតផ្ទេរប្រចាំថ្ងៃរបស់ ${selectedUser.fullName} ជា $${parsed.toFixed(0)} USD`
+          : `បានកំណត់គណនី ${selectedUser.fullName} ជាគ្មានកម្រិតប្រចាំថ្ងៃ`
+      );
+    } catch (err) {
+      alert("មិនអាចកែប្រែកម្រិតប្រចាំថ្ងៃបានទេ៖ " + err.message);
+    } finally {
+      setIsSavingLimit(false);
+    }
+  }
+
+  async function handleSaveBankConfig(e) {
+    e.preventDefault();
+    const buy = Number(bankConfig.usdToKhrBuy);
+    const sell = Number(bankConfig.usdToKhrSell);
+    const r3 = Number(bankConfig.fdRate3m);
+    const r6 = Number(bankConfig.fdRate6m);
+    const r12 = Number(bankConfig.fdRate12m);
+    const defLimit = Number(bankConfig.defaultDailyLimitUsd);
+
+    if (buy <= 0 || sell <= 0 || r3 < 0 || r6 < 0 || r12 < 0 || defLimit < 0) {
+      alert("សូមបញ្ចូលតម្លៃអត្រា និងលេខឱ្យបានត្រឹមត្រូវ");
+      return;
+    }
+
+    setIsSavingConfig(true);
+    try {
+      const adminName = adminProfile?.fullName || user?.email || "Admin";
+      await setDoc(
+        doc(db, "settings", "bank_config"),
+        {
+          usdToKhrBuy: buy,
+          usdToKhrSell: sell,
+          fdRate3m: r3,
+          fdRate6m: r6,
+          fdRate12m: r12,
+          defaultDailyLimitUsd: defLimit,
+          maintenanceMode: Boolean(bankConfig.maintenanceMode),
+          updatedAt: serverTimestamp(),
+          updatedBy: adminName,
+        },
+        { merge: true }
+      );
+
+      await logAdminAction({
+        action: "UPDATE_SETTINGS",
+        targetName: "settings/bank_config",
+        details: `FX ទិញ=${buy}៛ / លក់=${sell}៛ • FD(3m:${r3}%, 6m:${r6}%, 12m:${r12}%) • Maintenance=${bankConfig.maintenanceMode ? "ON" : "OFF"
+          }`,
+      });
+
+      setStatusBanner("បានរក្សាទុកការកំណត់អត្រាប្តូរប្រាក់ និងប្រព័ន្ធធនាគារចូល Firestore រួចរាល់!");
+    } catch (err) {
+      alert("មិនអាចរក្សាទុកការកំណត់បានទេ (សូមពិនិត្យ Firestore Rules)៖ " + err.message);
+    } finally {
+      setIsSavingConfig(false);
+    }
   }
 
   async function handleResetPin(targetUser) {
@@ -522,6 +1174,12 @@ export default function App() {
       await updateDoc(doc(db, "users", targetUser.id), {
         pin: "",
         appLockEnabled: false,
+      });
+      await logAdminAction({
+        action: "RESET_PIN",
+        targetName: targetUser.fullName || targetUser.phone || targetUser.id,
+        targetUid: targetUser.id,
+        details: "លុបលេខ PIN ចាស់ និងបិទ App Lock បណ្តោះអាសន្ន",
       });
       setStatusBanner(`បានកំណត់លេខ PIN របស់ ${targetUser.fullName} ឡើងវិញរួចរាល់!`);
     } catch (err) {
@@ -543,6 +1201,15 @@ export default function App() {
     if (!ok) return;
 
     await updateDoc(doc(db, "users", targetUser.id), { role: nextRole });
+    await logAdminAction({
+      action: nextRole === "admin" ? "PROMOTE_ADMIN" : "DEMOTE_ADMIN",
+      targetName: targetUser.fullName || targetUser.phone || targetUser.id,
+      targetUid: targetUser.id,
+      details:
+        nextRole === "admin"
+          ? "ផ្តល់សិទ្ធិ Admin ដល់គណនីនេះ"
+          : "ដកសិទ្ធិ Admin ត្រឡប់ទៅជាគណនីធម្មតា",
+    });
     setStatusBanner(
       nextRole === "admin"
         ? `បានផ្តល់សិទ្ធិ Admin ដល់ ${targetUser.fullName}`
@@ -563,6 +1230,7 @@ export default function App() {
         isKhr && depositTarget.accountNumberKhr
           ? depositTarget.accountNumberKhr
           : depositTarget.accountNumber || "";
+      const amtDisplay = isKhr ? formatKhr(amt) : `$${amt.toFixed(2)}`;
 
       await updateDoc(doc(db, "users", depositTarget.id), {
         [balanceField]: increment(amt),
@@ -584,10 +1252,14 @@ export default function App() {
         timestamp: serverTimestamp(),
       });
 
-      setStatusBanner(
-        `បានដាក់ប្រាក់ ${isKhr ? formatKhr(amt) : `$${amt.toFixed(2)}`} ជូន ${depositTarget.fullName
-        } រួចរាល់!`
-      );
+      await logAdminAction({
+        action: "DEPOSIT",
+        targetName: depositTarget.fullName || depositTarget.phone || depositTarget.id,
+        targetUid: depositTarget.id,
+        details: `ដាក់ប្រាក់ ${amtDisplay} ចូលគណនី ${receiverAcc}`,
+      });
+
+      setStatusBanner(`បានដាក់ប្រាក់ ${amtDisplay} ជូន ${depositTarget.fullName} រួចរាល់!`);
       setDepositTarget(null);
       setDepositAmount("");
     } catch (err) {
@@ -619,6 +1291,10 @@ export default function App() {
         isKhr && selectedUser.accountNumberKhr
           ? selectedUser.accountNumberKhr
           : selectedUser.accountNumber || "";
+      const amtDisplay = isKhr ? formatKhr(amt) : `$${amt.toFixed(2)}`;
+      const finalNote =
+        withdrawNote.trim() ||
+        `ដកប្រាក់ / កែតម្រូវសមតុល្យដោយ Admin (${withdrawCurrency})`;
 
       await updateDoc(doc(db, "users", selectedUser.id), {
         [balanceField]: increment(-amt),
@@ -636,16 +1312,18 @@ export default function App() {
         receiverAccount: "MYBANK-HQ",
         participants: [selectedUser.id],
         pointsClaimed: true,
-        note:
-          withdrawNote.trim() ||
-          `ដកប្រាក់ / កែតម្រូវសមតុល្យដោយ Admin (${withdrawCurrency})`,
+        note: finalNote,
         timestamp: serverTimestamp(),
       });
 
-      setStatusBanner(
-        `បានដកប្រាក់ ${isKhr ? formatKhr(amt) : `$${amt.toFixed(2)}`} ពីគណនី ${selectedUser.fullName
-        } រួចរាល់!`
-      );
+      await logAdminAction({
+        action: "WITHDRAW",
+        targetName: selectedUser.fullName || selectedUser.phone || selectedUser.id,
+        targetUid: selectedUser.id,
+        details: `ដកប្រាក់ ${amtDisplay} ពីគណនី ${senderAcc} • ${finalNote}`,
+      });
+
+      setStatusBanner(`បានដកប្រាក់ ${amtDisplay} ពីគណនី ${selectedUser.fullName} រួចរាល់!`);
       setWithdrawAmount("");
       setWithdrawNote("");
     } catch (err) {
@@ -661,14 +1339,23 @@ export default function App() {
 
     setIsPublishing(true);
     try {
+      const cleanTag = tag.trim() || "សេចក្តីប្រកាស";
+      const cleanTitleKm = titleKm.trim();
       await addDoc(collection(db, "announcements"), {
-        tag: tag.trim() || "សេចក្តីប្រកាស",
-        titleKm: titleKm.trim(),
-        titleEn: titleEn.trim() || titleKm.trim(),
+        tag: cleanTag,
+        titleKm: cleanTitleKm,
+        titleEn: titleEn.trim() || cleanTitleKm,
         bodyKm: bodyKm.trim(),
         bodyEn: bodyEn.trim() || bodyKm.trim(),
         createdAt: serverTimestamp(),
       });
+
+      await logAdminAction({
+        action: "PUBLISH_ANNOUNCEMENT",
+        targetName: cleanTag,
+        details: `បង្ហោះសេចក្តីប្រកាស៖ ${cleanTitleKm}`,
+      });
+
       setTitleKm("");
       setTitleEn("");
       setBodyKm("");
@@ -681,9 +1368,15 @@ export default function App() {
     }
   }
 
-  async function handleDeleteAnnouncement(id) {
+  async function handleDeleteAnnouncement(item) {
     if (!confirm("តើអ្នកពិតជាចង់លុបសេចក្តីប្រកាសនេះមែនទេ?")) return;
-    await deleteDoc(doc(db, "announcements", id));
+    await deleteDoc(doc(db, "announcements", item.id));
+    await logAdminAction({
+      action: "DELETE_ANNOUNCEMENT",
+      targetName: item.tag || "សេចក្តីប្រកាស",
+      details: `លុបសេចក្តីប្រកាស៖ ${item.titleKm || item.id}`,
+    });
+    setStatusBanner("បានលុបសេចក្តីប្រកាសរួចរាល់!");
   }
 
   if (authLoading) {
@@ -752,7 +1445,7 @@ export default function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${darkMode ? "dark" : ""}`}>
       <header className="topbar">
         <div className="brand">
           <Building2 size={26} />
@@ -761,7 +1454,7 @@ export default function App() {
             <span>ប្រព័ន្ធគ្រប់គ្រងធនាគារឌីជីថលពេលជាក់ស្តែង</span>
           </div>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span
             style={{
               display: "inline-flex",
@@ -775,6 +1468,15 @@ export default function App() {
             {adminProfile?.fullName || user.email}
           </span>
           <button
+            type="button"
+            className="btn btn-theme"
+            onClick={() => setDarkMode((prev) => !prev)}
+            title={darkMode ? "ប្តូរទៅផ្ទៃភ្លឺ (Light Mode)" : "ប្តូរទៅផ្ទៃងងឹត (Dark Mode)"}
+          >
+            {darkMode ? <Sun size={15} /> : <Moon size={15} />}
+            {darkMode ? "Light" : "Dark"}
+          </button>
+          <button
             className="btn btn-outline"
             style={{ padding: "7px 12px" }}
             onClick={() => signOut(auth)}
@@ -785,7 +1487,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* 4 Separate Pages / Navigation Tabs */}
+      {/* 7 Separate Navigation Tabs */}
       <nav className="nav-tabs">
         <button
           className={`nav-tab ${activeTab === "analytics" ? "active" : ""}`}
@@ -802,6 +1504,13 @@ export default function App() {
           ប្រតិបត្តិការ ({stats.totalTx})
         </button>
         <button
+          className={`nav-tab ${activeTab === "interbank" ? "active" : ""}`}
+          onClick={() => setActiveTab("interbank")}
+        >
+          <ArrowLeftRight size={17} />
+          ឆ្លងធនាគារ ({interbankStats.total})
+        </button>
+        <button
           className={`nav-tab ${activeTab === "users" ? "active" : ""}`}
           onClick={() => setActiveTab("users")}
         >
@@ -815,9 +1524,32 @@ export default function App() {
           <BellRing size={17} />
           សេចក្តីប្រកាស ({announcements.length})
         </button>
+        <button
+          className={`nav-tab ${activeTab === "audit" ? "active" : ""}`}
+          onClick={() => setActiveTab("audit")}
+        >
+          <ClipboardList size={17} />
+          កំណត់ត្រា Admin ({auditLogs.length})
+        </button>
+        <button
+          className={`nav-tab ${activeTab === "settings" ? "active" : ""}`}
+          onClick={() => setActiveTab("settings")}
+        >
+          <Settings size={17} />
+          ការកំណត់
+        </button>
       </nav>
 
       <main className="main-container">
+        {bankConfig.maintenanceMode && (
+          <div className="alert-error" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <ShieldAlert size={18} />
+            <span>
+              <strong>ប្រព័ន្ធកំពុងស្ថិតក្នុងរបៀបថែទាំ (Maintenance Mode ON)</strong> — អាចបិទវិញបានក្នុងផ្ទាំង <strong>ការកំណត់</strong>។
+            </span>
+          </div>
+        )}
+
         {statusBanner && (
           <div
             className="alert-success"
@@ -835,6 +1567,7 @@ export default function App() {
                 background: "transparent",
                 cursor: "pointer",
                 fontWeight: 700,
+                color: "inherit",
               }}
             >
               ✕
@@ -854,7 +1587,7 @@ export default function App() {
                   <Users size={22} />
                 </div>
                 <div>
-                  <div className="kpi-label">អតិថិជនសរុប</div>
+                  <div className="kpi-label">អតិថិជនសរុប (KYC: {stats.kycCount})</div>
                   <div className="kpi-value">{stats.totalUsers} គណនី</div>
                 </div>
               </div>
@@ -906,19 +1639,21 @@ export default function App() {
                     <PieChart size={18} color="#005b96" />
                     វិភាគប្រតិបត្តិការតាមប្រភេទ
                   </h2>
-                  <span style={{ fontSize: 12, color: "#64748b" }}>
+                  <span className="muted-text" style={{ fontSize: 12 }}>
                     សរុប {stats.totalTx} ប្រតិបត្តិការ
                   </span>
                 </div>
 
                 {analytics.byType.length === 0 ? (
-                  <p style={{ color: "#94a3b8", fontSize: 13 }}>មិនទាន់មានទិន្នន័យវិភាគ</p>
+                  <p className="muted-text" style={{ fontSize: 13 }}>
+                    មិនទាន់មានទិន្នន័យវិភាគ
+                  </p>
                 ) : (
                   analytics.byType.map((item) => (
                     <div className="chart-row" key={item.type}>
                       <div className="chart-row-head">
                         <span style={{ fontWeight: 600 }}>{item.label}</span>
-                        <span style={{ color: "#475569", fontSize: 12 }}>
+                        <span className="muted-text" style={{ fontSize: 12 }}>
                           <strong>{item.count}</strong> ({item.percent}%)
                           {item.usd > 0 ? ` • $${item.usd.toFixed(2)}` : ""}
                           {item.khr > 0 ? ` • ${formatKhr(item.khr)}` : ""}
@@ -944,7 +1679,9 @@ export default function App() {
                     <TrendingUp size={18} color="#16a34a" />
                     សកម្មភាព ៧ ថ្ងៃចុងក្រោយ
                   </h2>
-                  <span style={{ fontSize: 12, color: "#64748b" }}>ចំនួនប្រតិបត្តិការ/ថ្ងៃ</span>
+                  <span className="muted-text" style={{ fontSize: 12 }}>
+                    ចំនួនប្រតិបត្តិការ/ថ្ងៃ
+                  </span>
                 </div>
 
                 <div className="bar-chart-wrap">
@@ -968,7 +1705,7 @@ export default function App() {
                 </div>
 
                 <div style={{ marginTop: 16 }}>
-                  <div style={{ fontSize: 12.5, fontWeight: 700, color: "#334155" }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 700 }}>
                     សមាមាត្ររូបិយប័ណ្ណប្រតិបត្តិការ (USD / KHR / FX)
                   </div>
                   <div className="ratio-bar">
@@ -1017,14 +1754,14 @@ export default function App() {
           </>
         )}
 
-        {/* PAGE 2: LIVE TRANSACTIONS + EXCEL EXPORT */}
+        {/* PAGE 2: LIVE TRANSACTIONS + DATE RANGE & TYPE FILTER + EXCEL EXPORT */}
         {activeTab === "transactions" && (
           <div className="panel">
             <div className="panel-header">
               <h2 className="panel-title">
                 ប្រតិបត្តិការធនាគារពេលជាក់ស្តែង ({filteredTransactions.length})
               </h2>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                 {["ALL", "USD", "KHR"].map((cur) => (
                   <button
                     key={cur}
@@ -1035,14 +1772,7 @@ export default function App() {
                     {cur}
                   </button>
                 ))}
-                <div style={{ position: "relative", minWidth: 210 }}>
-                  <input
-                    className="input"
-                    placeholder="ស្វែងរកឈ្មោះ ឬលេខគណនី..."
-                    value={txSearch}
-                    onChange={(e) => setTxSearch(e.target.value)}
-                  />
-                </div>
+
                 <button
                   type="button"
                   className="btn btn-success"
@@ -1053,6 +1783,67 @@ export default function App() {
                   ទាញយក Excel (.xlsx)
                 </button>
               </div>
+            </div>
+
+            {/* Filter Bar: Type Dropdown + Date Range + Search */}
+            <div className="filter-bar">
+              <div className="filter-item">
+                <label className="label">ប្រភេទប្រតិបត្តិការ</label>
+                <select
+                  className="select"
+                  value={txTypeFilter}
+                  onChange={(e) => setTxTypeFilter(e.target.value)}
+                >
+                  <option value="ALL">គ្រប់ប្រភេទទាំងអស់</option>
+                  {availableTxTypes.map((typeKey) => (
+                    <option key={typeKey} value={typeKey}>
+                      {TX_TYPE_META[typeKey]?.label || typeKey.toUpperCase()}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="filter-item">
+                <label className="label">ពីថ្ងៃទី (From Date)</label>
+                <input
+                  type="date"
+                  className="input"
+                  value={txDateFrom}
+                  onChange={(e) => setTxDateFrom(e.target.value)}
+                />
+              </div>
+
+              <div className="filter-item">
+                <label className="label">ដល់ថ្ងៃទី (To Date)</label>
+                <input
+                  type="date"
+                  className="input"
+                  value={txDateTo}
+                  onChange={(e) => setTxDateTo(e.target.value)}
+                />
+              </div>
+
+              <div className="filter-item" style={{ flex: "1.4 1 210px" }}>
+                <label className="label">ស្វែងរក</label>
+                <input
+                  className="input"
+                  placeholder="ឈ្មោះ លេខគណនី ឬកំណត់ចំណាំ..."
+                  value={txSearch}
+                  onChange={(e) => setTxSearch(e.target.value)}
+                />
+              </div>
+
+              {hasActiveTxFilters && (
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={resetTxFilters}
+                  style={{ height: 40 }}
+                >
+                  <X size={15} />
+                  សម្អាតតម្រង
+                </button>
+              )}
             </div>
 
             <div className="table-wrap">
@@ -1084,17 +1875,17 @@ export default function App() {
                         </td>
                         <td>
                           <div>{tx.senderName || "-"}</div>
-                          <small style={{ color: "#64748b" }}>
+                          <small className="muted-text">
                             {tx.senderAccount || ""}
                           </small>
                         </td>
                         <td>
                           <div>{tx.receiverName || tx.provider || "-"}</div>
-                          <small style={{ color: "#64748b" }}>
+                          <small className="muted-text">
                             {tx.receiverAccount || tx.note || ""}
                           </small>
                         </td>
-                        <td style={{ fontWeight: 800, color: "#005b96" }}>
+                        <td style={{ fontWeight: 800, color: "#0284c7" }}>
                           {amtText}
                         </td>
                         <td>
@@ -1105,7 +1896,7 @@ export default function App() {
                             {tx.type === "exchange" ? "FX" : tx.currency || "USD"}
                           </span>
                         </td>
-                        <td style={{ color: "#64748b", fontSize: 12.5 }}>
+                        <td className="muted-text" style={{ fontSize: 12.5 }}>
                           {formatDate(tx.timestamp)}
                         </td>
                       </tr>
@@ -1115,9 +1906,10 @@ export default function App() {
                     <tr>
                       <td
                         colSpan={6}
-                        style={{ textAlign: "center", padding: 28, color: "#94a3b8" }}
+                        className="muted-text"
+                        style={{ textAlign: "center", padding: 28 }}
                       >
-                        មិនមានទិន្នន័យប្រតិបត្តិការទេ
+                        មិនមានទិន្នន័យប្រតិបត្តិការតាមលក្ខខណ្ឌចម្រោះទេ
                       </td>
                     </tr>
                   )}
@@ -1127,12 +1919,291 @@ export default function App() {
           </div>
         )}
 
-        {/* PAGE 3: USERS MANAGEMENT + EXCEL EXPORT */}
+        {/* PAGE 3: INTER-BANK CLEARING / MINI-BAKONG HUB */}
+        {activeTab === "interbank" && (
+          <>
+            <div className="kpi-grid">
+              <div className="kpi-card">
+                <div
+                  className="kpi-icon"
+                  style={{ background: "#fee2e2", color: "#dc2626" }}
+                >
+                  <ArrowUpRight size={22} />
+                </div>
+                <div>
+                  <div className="kpi-label">
+                    ប្រាក់ចេញ (MYBANK → DEMOBANK) • {interbankStats.outCount} ដង
+                  </div>
+                  <div className="kpi-value" style={{ fontSize: 19 }}>
+                    ${interbankStats.outUsd.toFixed(2)}
+                  </div>
+                  {interbankStats.outKhr > 0 && (
+                    <small className="muted-text" style={{ fontWeight: 600 }}>
+                      + {formatKhr(interbankStats.outKhr)}
+                    </small>
+                  )}
+                </div>
+              </div>
+
+              <div className="kpi-card">
+                <div
+                  className="kpi-icon"
+                  style={{ background: "#dcfce7", color: "#16a34a" }}
+                >
+                  <ArrowDownLeft size={22} />
+                </div>
+                <div>
+                  <div className="kpi-label">
+                    ប្រាក់ចូល (DEMOBANK → MYBANK) • {interbankStats.inCount} ដង
+                  </div>
+                  <div className="kpi-value" style={{ fontSize: 19 }}>
+                    ${interbankStats.inUsd.toFixed(2)}
+                  </div>
+                  {interbankStats.inKhr > 0 && (
+                    <small className="muted-text" style={{ fontWeight: 600 }}>
+                      + {formatKhr(interbankStats.inKhr)}
+                    </small>
+                  )}
+                </div>
+              </div>
+
+              <div className="kpi-card">
+                <div
+                  className="kpi-icon"
+                  style={{ background: "#e0f2fe", color: "#0284c7" }}
+                >
+                  <Scale size={22} />
+                </div>
+                <div>
+                  <div className="kpi-label">ទូទាត់សុទ្ធ (Net Settlement — MYBANK)</div>
+                  <div
+                    className="kpi-value"
+                    style={{
+                      fontSize: 19,
+                      color: interbankStats.netUsd >= 0 ? "#16a34a" : "#dc2626",
+                    }}
+                  >
+                    {interbankStats.netUsd >= 0 ? "+" : "-"}$
+                    {Math.abs(interbankStats.netUsd).toFixed(2)}
+                  </div>
+                  <small className="muted-text" style={{ fontWeight: 600 }}>
+                    {interbankStats.netKhr !== 0
+                      ? `KHR: ${interbankStats.netKhr >= 0 ? "+" : "-"}${formatKhr(
+                        Math.abs(interbankStats.netKhr)
+                      )}`
+                      : interbankStats.netUsd >= 0
+                        ? "DEMOBANK ជំពាក់ MYBANK"
+                        : "MYBANK ជំពាក់ DEMOBANK"}
+                  </small>
+                </div>
+              </div>
+
+              <div className="kpi-card">
+                <div
+                  className="kpi-icon"
+                  style={{ background: "#ffedd5", color: "#c2410c" }}
+                >
+                  <Clock size={22} />
+                </div>
+                <div>
+                  <div className="kpi-label">កំពុងរង់ចាំទូទាត់ (PENDING)</div>
+                  <div className="kpi-value">{interbankStats.pendingCount} ប្រតិបត្តិការ</div>
+                  {lastInterbankSync && (
+                    <small className="muted-text">
+                      អាប់ដេត៖{" "}
+                      {lastInterbankSync.toLocaleTimeString("en-GB", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                        second: "2-digit",
+                      })}
+                    </small>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="panel">
+              <div className="panel-header">
+                <h2 className="panel-title">
+                  <ArrowLeftRight size={18} color="#005b96" />
+                  ប្រព័ន្ធទូទាត់ឆ្លងធនាគារ — Interbank Hub ({filteredInterbank.length})
+                </h2>
+
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                  {[
+                    { id: "ALL", label: "ទាំងអស់" },
+                    { id: "OUT", label: "ចេញ (MYBANK →)" },
+                    { id: "IN", label: "ចូល (→ MYBANK)" },
+                  ].map((dir) => (
+                    <button
+                      key={dir.id}
+                      type="button"
+                      className={`btn ${interbankDirFilter === dir.id ? "btn-primary" : "btn-outline"
+                        }`}
+                      onClick={() => setInterbankDirFilter(dir.id)}
+                    >
+                      {dir.label}
+                    </button>
+                  ))}
+
+                  <select
+                    className="select"
+                    style={{ width: "auto", minWidth: 135 }}
+                    value={interbankStatusFilter}
+                    onChange={(e) => setInterbankStatusFilter(e.target.value)}
+                  >
+                    <option value="ALL">គ្រប់ស្ថានភាព</option>
+                    <option value="SUCCESS">SUCCESS</option>
+                    <option value="PENDING">PENDING</option>
+                    <option value="FAILED">FAILED</option>
+                  </select>
+
+                  <div style={{ minWidth: 200 }}>
+                    <input
+                      className="input"
+                      placeholder="ស្វែងរក Tx Ref, ឈ្មោះ ឬគណនី..."
+                      value={interbankSearch}
+                      onChange={(e) => setInterbankSearch(e.target.value)}
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={fetchInterbankClearing}
+                  >
+                    <RefreshCw size={15} />
+                    ផ្ទុកឡើងវិញ
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn btn-success"
+                    onClick={handleExportInterbankExcel}
+                    disabled={filteredInterbank.length === 0}
+                  >
+                    <Download size={15} />
+                    ទាញយក Excel (.xlsx)
+                  </button>
+                </div>
+              </div>
+
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>លេខយោង (Tx Ref)</th>
+                      <th>ទិសដៅធនាគារ</th>
+                      <th>អ្នកផ្ញើ</th>
+                      <th>គណនីអ្នកទទួល</th>
+                      <th>ទឹកប្រាក់</th>
+                      <th>ស្ថានភាព</th>
+                      <th>កាលបរិច្ឆេទ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredInterbank.map((item) => {
+                      const fromBank = String(item.from_bank || "").toUpperCase();
+                      const toBank = String(item.to_bank || "").toUpperCase();
+                      const isOutgoing = fromBank === "MYBANK";
+                      const isKhr = String(item.currency || "USD").toUpperCase() === "KHR";
+                      const status = String(item.status || "SUCCESS").toUpperCase();
+                      const isDone = status === "SUCCESS";
+                      const isFailed = status === "FAILED";
+
+                      return (
+                        <tr key={item.id}>
+                          <td style={{ fontWeight: 700, fontSize: 12.5 }}>
+                            <div>{item.tx_ref || "-"}</div>
+                            {item.note && (
+                              <small className="muted-text" style={{ fontWeight: 400 }}>
+                                {item.note}
+                              </small>
+                            )}
+                          </td>
+                          <td>
+                            <span
+                              className={`badge ${isOutgoing ? "badge-usd" : "badge-admin"
+                                }`}
+                            >
+                              {fromBank} → {toBank}
+                            </span>
+                          </td>
+                          <td>
+                            <div style={{ fontWeight: 600 }}>{item.sender_name || "-"}</div>
+                            <small className="muted-text">
+                              {item.sender_account || ""}
+                            </small>
+                          </td>
+                          <td>
+                            <div style={{ fontWeight: 700 }}>{item.to_account || "-"}</div>
+                            {item.to_name && (
+                              <small className="muted-text">{item.to_name}</small>
+                            )}
+                          </td>
+                          <td
+                            style={{
+                              fontWeight: 800,
+                              color: isFailed
+                                ? "#94a3b8"
+                                : isOutgoing
+                                  ? "#dc2626"
+                                  : "#16a34a",
+                            }}
+                          >
+                            {isOutgoing ? "-" : "+"}
+                            {isKhr
+                              ? formatKhr(item.amount)
+                              : `$${Number(item.amount || 0).toFixed(2)}`}
+                          </td>
+                          <td>
+                            <span
+                              className={`badge ${isDone
+                                  ? "badge-active"
+                                  : isFailed
+                                    ? "badge-khr"
+                                    : "badge-frozen"
+                                }`}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 4,
+                              }}
+                            >
+                              {isDone ? <CheckCircle2 size={12} /> : <Clock size={12} />}
+                              {status}
+                            </span>
+                          </td>
+                          <td className="muted-text" style={{ fontSize: 12.5 }}>
+                            {formatIsoDate(item.created_at)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {filteredInterbank.length === 0 && (
+                      <tr>
+                        <td
+                          colSpan={7}
+                          className="muted-text"
+                          style={{ textAlign: "center", padding: 28 }}
+                        >
+                          មិនទាន់មានប្រតិបត្តិការឆ្លងធនាគារនៅឡើយទេ
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* PAGE 4: USERS MANAGEMENT + EXCEL EXPORT */}
         {activeTab === "users" && (
           <div className="panel">
             <div className="panel-header">
               <h2 className="panel-title">
-                បញ្ជីគណនីអតិថិជនទាំងអស់ (ចុចលើឈ្មោះដើម្បីមើលព័ត៌មានលម្អិត)
+                បញ្ជីគណនីអតិថិជនទាំងអស់ (ចុចលើឈ្មោះដើម្បីគ្រប់គ្រង KYC, ផ្អាកគណនី និងកម្រិតប្រចាំថ្ងៃ)
               </h2>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 250 }}>
@@ -1157,20 +2228,7 @@ export default function App() {
             </div>
 
             {depositTarget && (
-              <form
-                onSubmit={handleAdminDeposit}
-                style={{
-                  background: "#f0f9ff",
-                  border: "1px solid #bae6fd",
-                  borderRadius: 14,
-                  padding: 16,
-                  marginBottom: 16,
-                  display: "flex",
-                  flexWrap: "wrap",
-                  alignItems: "flex-end",
-                  gap: 12,
-                }}
-              >
+              <form className="quick-deposit-box" onSubmit={handleAdminDeposit}>
                 <div style={{ flex: "1 1 200px" }}>
                   <label className="label">
                     ដាក់ប្រាក់ជូន៖ <strong>{depositTarget.fullName}</strong>
@@ -1218,40 +2276,170 @@ export default function App() {
               </form>
             )}
 
+            {adminUsers.length > 0 && (
+              <div className="admin-section">
+                <div className="admin-section-header">
+                  <div className="admin-section-title">
+                    <ShieldCheck size={18} color="#4f46e5" />
+                    <span>គណនីអ្នកគ្រប់គ្រងប្រព័ន្ធ — System Administrators ({adminUsers.length})</span>
+                  </div>
+                  <span className="badge badge-admin">
+                    <ShieldCheck size={11} /> PRIVILEGED ACCESS
+                  </span>
+                </div>
+
+                <div className="admin-cards-grid">
+                  {adminUsers.map((u) => {
+                    const isSelf = u.id === user?.uid;
+                    return (
+                      <div key={u.id} className="admin-profile-card">
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                            <div className="admin-avatar">
+                              <ShieldCheck size={22} />
+                            </div>
+                            <div>
+                              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                                <button
+                                  type="button"
+                                  className="user-link"
+                                  style={{ fontSize: 15.5, fontWeight: 800 }}
+                                  onClick={() => openCustomerDetail(u)}
+                                >
+                                  {u.fullName || "Admin"}
+                                </button>
+                                <span className="badge badge-admin">
+                                  <ShieldCheck size={11} /> ADMIN
+                                </span>
+                                {isSelf && (
+                                  <span className="badge badge-self">CURRENT SESSION</span>
+                                )}
+                                {u.kycVerified && (
+                                  <span
+                                    className="badge badge-kyc"
+                                    style={{ display: "inline-flex", alignItems: "center", gap: 3 }}
+                                  >
+                                    <BadgeCheck size={12} /> KYC
+                                  </span>
+                                )}
+                              </div>
+                              <small className="muted-text" style={{ display: "block", marginTop: 2 }}>
+                                {u.phone || "-"} {u.referralCode ? `• ${u.referralCode}` : ""}
+                              </small>
+                            </div>
+                          </div>
+
+                          <div>
+                            {u.isSuspended ? (
+                              <span className="badge badge-suspended">បានផ្អាក</span>
+                            ) : (
+                              <span className="badge badge-active">សកម្ម (Active)</span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="admin-metrics-row">
+                          <div>
+                            <div style={{ fontSize: 11, color: "#64748b", fontWeight: 600 }}>
+                              USD • {u.accountNumber || "-"}
+                            </div>
+                            <div style={{ fontSize: 16, fontWeight: 800, color: "#16a34a" }}>
+                              ${Number(u.balance || 0).toFixed(2)}
+                            </div>
+                          </div>
+                          <div>
+                            <div style={{ fontSize: 11, color: "#64748b", fontWeight: 600 }}>
+                              KHR • {u.accountNumberKhr || "-"}
+                            </div>
+                            <div style={{ fontSize: 16, fontWeight: 800, color: "#0284c7" }}>
+                              {formatKhr(u.balanceKhr)}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                          <button
+                            className="btn btn-outline"
+                            style={{ padding: "6px 12px", fontSize: 12 }}
+                            onClick={() => openCustomerDetail(u)}
+                          >
+                            <Eye size={14} />
+                            លម្អិត & សុវត្ថិភាព
+                          </button>
+                          <button
+                            className="btn btn-success"
+                            style={{ padding: "6px 12px", fontSize: 12 }}
+                            onClick={() => {
+                              setDepositTarget(u);
+                              setDepositCurrency("USD");
+                            }}
+                          >
+                            <ArrowDownLeft size={14} />
+                            ដាក់ប្រាក់
+                          </button>
+                          <button
+                            className={`btn ${u.virtualCardFrozen ? "btn-primary" : "btn-warning"}`}
+                            style={{ padding: "6px 12px", fontSize: 12 }}
+                            onClick={() => toggleFreezeCard(u)}
+                          >
+                            {u.virtualCardFrozen ? (
+                              <>
+                                <Unlock size={14} /> បើកកាត
+                              </>
+                            ) : (
+                              <>
+                                <Snowflake size={14} /> បង្កកកាត
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>ឈ្មោះអតិថិជន</th>
+                    <th>ឈ្មោះអតិថិជន ({customerUsers.length})</th>
                     <th>លេខគណនី USD / KHR</th>
                     <th>សមតុល្យ USD</th>
                     <th>សមតុល្យ KHR</th>
-                    <th>កាតនិម្មិត</th>
+                    <th>ស្ថានភាពគណនី / កាត</th>
                     <th>សកម្មភាព</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredUsers.map((u) => (
+                  {customerUsers.map((u) => (
                     <tr key={u.id}>
                       <td>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                           <button
                             type="button"
                             className="user-link"
-                            onClick={() => {
-                              setSelectedUserId(u.id);
-                              setWithdrawCurrency("USD");
-                              setWithdrawAmount("");
-                              setWithdrawNote("");
-                            }}
+                            onClick={() => openCustomerDetail(u)}
                           >
                             {u.fullName || "-"}
                           </button>
                           {u.role === "admin" && (
                             <span className="badge badge-admin">ADMIN</span>
                           )}
+                          {u.kycVerified && (
+                            <span
+                              className="badge badge-kyc"
+                              style={{ display: "inline-flex", alignItems: "center", gap: 3 }}
+                            >
+                              <BadgeCheck size={12} /> KYC
+                            </span>
+                          )}
+                          {u.isSuspended && (
+                            <span className="badge badge-suspended">បានផ្អាក</span>
+                          )}
                         </div>
-                        <small style={{ color: "#64748b" }}>
+                        <small className="muted-text">
                           {u.phone} {u.referralCode ? `• ${u.referralCode}` : ""}
                         </small>
                       </td>
@@ -1265,30 +2453,30 @@ export default function App() {
                           <strong>{u.accountNumberKhr || "-"}</strong>
                         </div>
                       </td>
-                      <td style={{ fontWeight: 700, color: "#15803d" }}>
+                      <td style={{ fontWeight: 700, color: "#16a34a" }}>
                         ${Number(u.balance || 0).toFixed(2)}
                       </td>
-                      <td style={{ fontWeight: 700, color: "#0369a1" }}>
+                      <td style={{ fontWeight: 700, color: "#0284c7" }}>
                         {formatKhr(u.balanceKhr)}
                       </td>
                       <td>
-                        {u.virtualCardFrozen ? (
-                          <span className="badge badge-frozen">កំពុងបង្កក</span>
-                        ) : (
-                          <span className="badge badge-active">ដំណើរការ</span>
-                        )}
+                        <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
+                          {u.isSuspended ? (
+                            <span className="badge badge-suspended">គណនីត្រូវបានផ្អាក</span>
+                          ) : (
+                            <span className="badge badge-active">គណនីដំណើរការ</span>
+                          )}
+                          {u.virtualCardFrozen && (
+                            <span className="badge badge-frozen">កាតកំពុងបង្កក</span>
+                          )}
+                        </div>
                       </td>
                       <td>
                         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                           <button
                             className="btn btn-outline"
                             style={{ padding: "6px 10px", fontSize: 12 }}
-                            onClick={() => {
-                              setSelectedUserId(u.id);
-                              setWithdrawCurrency("USD");
-                              setWithdrawAmount("");
-                              setWithdrawNote("");
-                            }}
+                            onClick={() => openCustomerDetail(u)}
                           >
                             <Eye size={14} />
                             លម្អិត
@@ -1330,7 +2518,7 @@ export default function App() {
           </div>
         )}
 
-        {/* PAGE 4: ANNOUNCEMENTS PUBLISHER */}
+        {/* PAGE 5: ANNOUNCEMENTS PUBLISHER */}
         {activeTab === "announcements" && (
           <>
             <form className="panel" onSubmit={handlePublishAnnouncement}>
@@ -1428,17 +2616,17 @@ export default function App() {
                           <span className="badge badge-usd">{item.tag}</span>
                         </td>
                         <td style={{ fontWeight: 700 }}>{item.titleKm}</td>
-                        <td style={{ maxWidth: 380, color: "#475569" }}>
+                        <td className="muted-text" style={{ maxWidth: 380 }}>
                           {item.bodyKm}
                         </td>
-                        <td style={{ fontSize: 12.5, color: "#64748b" }}>
+                        <td className="muted-text" style={{ fontSize: 12.5 }}>
                           {formatDate(item.createdAt)}
                         </td>
                         <td>
                           <button
                             className="btn btn-danger"
                             style={{ padding: "6px 10px" }}
-                            onClick={() => handleDeleteAnnouncement(item.id)}
+                            onClick={() => handleDeleteAnnouncement(item)}
                           >
                             <Trash2 size={14} />
                           </button>
@@ -1449,11 +2637,8 @@ export default function App() {
                       <tr>
                         <td
                           colSpan={5}
-                          style={{
-                            textAlign: "center",
-                            padding: 24,
-                            color: "#94a3b8",
-                          }}
+                          className="muted-text"
+                          style={{ textAlign: "center", padding: 24 }}
                         >
                           មិនទាន់មានសេចក្តីប្រកាសដែលបានបង្ហោះពី Web នៅឡើយទេ
                         </td>
@@ -1465,9 +2650,272 @@ export default function App() {
             </div>
           </>
         )}
+
+        {/* PAGE 6: ADMIN AUDIT LOGS */}
+        {activeTab === "audit" && (
+          <div className="panel">
+            <div className="panel-header">
+              <h2 className="panel-title">
+                <ClipboardList size={18} color="#005b96" />
+                កំណត់ត្រាសកម្មភាព Admin ({filteredAuditLogs.length})
+              </h2>
+
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <select
+                  className="select"
+                  style={{ width: "auto", minWidth: 195 }}
+                  value={auditActionFilter}
+                  onChange={(e) => setAuditActionFilter(e.target.value)}
+                >
+                  <option value="ALL">គ្រប់សកម្មភាព</option>
+                  {Object.entries(AUDIT_ACTION_META).map(([key, meta]) => (
+                    <option key={key} value={key}>
+                      {meta.label}
+                    </option>
+                  ))}
+                </select>
+
+                <div style={{ minWidth: 220 }}>
+                  <input
+                    className="input"
+                    placeholder="ស្វែងរក Admin, អតិថិជន ឬព័ត៌មាន..."
+                    value={auditSearch}
+                    onChange={(e) => setAuditSearch(e.target.value)}
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  className="btn btn-success"
+                  onClick={handleExportAuditLogsExcel}
+                  disabled={filteredAuditLogs.length === 0}
+                >
+                  <Download size={15} />
+                  ទាញយក Excel (.xlsx)
+                </button>
+              </div>
+            </div>
+
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>អ្នកគ្រប់គ្រង (Admin)</th>
+                    <th>ប្រភេទសកម្មភាព</th>
+                    <th>អតិថិជន / គោលដៅ</th>
+                    <th>ព័ត៌មានលម្អិត</th>
+                    <th>ថ្ងៃម៉ោង</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredAuditLogs.map((log) => {
+                    const meta = AUDIT_ACTION_META[log.action] || {
+                      label: log.action || "-",
+                      badgeClass: "badge-usd",
+                    };
+                    return (
+                      <tr key={log.id}>
+                        <td>
+                          <div style={{ fontWeight: 700 }}>{log.adminName || "Admin"}</div>
+                          <small className="muted-text">{log.adminEmail || ""}</small>
+                        </td>
+                        <td>
+                          <span className={`badge ${meta.badgeClass}`}>{meta.label}</span>
+                        </td>
+                        <td style={{ fontWeight: 600 }}>{log.targetName || "-"}</td>
+                        <td className="muted-text" style={{ maxWidth: 360 }}>
+                          {log.details || "-"}
+                        </td>
+                        <td className="muted-text" style={{ fontSize: 12.5 }}>
+                          {formatDate(log.timestamp)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {filteredAuditLogs.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan={5}
+                        className="muted-text"
+                        style={{ textAlign: "center", padding: 28 }}
+                      >
+                        មិនទាន់មានកំណត់ត្រាសកម្មភាព Admin នៅឡើយទេ
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* PAGE 7: FX RATE & BANK SETTINGS (Firestore: settings/bank_config) */}
+        {activeTab === "settings" && (
+          <form className="panel" onSubmit={handleSaveBankConfig}>
+            <div className="panel-header">
+              <div>
+                <h2 className="panel-title">
+                  <Settings size={18} color="#005b96" />
+                  ការកំណត់អត្រាប្តូរប្រាក់ និងប្រព័ន្ធធនាគារ (Firestore: settings/bank_config)
+                </h2>
+                <small className="muted-text">
+                  Flutter App អាចទាញយកតម្លៃទាំងនេះពេលជាក់ស្តែងសម្រាប់អេក្រង់ប្តូរប្រាក់ និងប្រាក់បញ្ញើមានកាលកំណត់
+                </small>
+              </div>
+              {configMeta.updatedAt && (
+                <span className="badge badge-usd">
+                  កែចុងក្រោយ៖ {formatDate(configMeta.updatedAt)} ({configMeta.updatedBy || "Admin"})
+                </span>
+              )}
+            </div>
+
+            <div className="settings-section">
+              <h3 className="settings-heading">១. អត្រាប្តូរប្រាក់ (FX Rate — USD ↔ KHR)</h3>
+              <div className="form-grid">
+                <div>
+                  <label className="label">អត្រាទិញចូល (Buy USD — ៛ / 1 USD)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    step="1"
+                    value={bankConfig.usdToKhrBuy}
+                    onChange={(e) =>
+                      setBankConfig({ ...bankConfig, usdToKhrBuy: e.target.value })
+                    }
+                    required
+                  />
+                  <small className="muted-text">
+                    ពេលអតិថិជនប្តូរ USD → KHR (ឧ. $1 = {bankConfig.usdToKhrBuy} ៛)
+                  </small>
+                </div>
+
+                <div>
+                  <label className="label">អត្រាលក់ចេញ (Sell USD — ៛ / 1 USD)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    step="1"
+                    value={bankConfig.usdToKhrSell}
+                    onChange={(e) =>
+                      setBankConfig({ ...bankConfig, usdToKhrSell: e.target.value })
+                    }
+                    required
+                  />
+                  <small className="muted-text">
+                    ពេលអតិថិជនប្តូរ KHR → USD (ឧ. {bankConfig.usdToKhrSell} ៛ = $1)
+                  </small>
+                </div>
+              </div>
+            </div>
+
+            <div className="settings-section">
+              <h3 className="settings-heading">២. អត្រាការប្រាក់ប្រាក់បញ្ញើមានកាលកំណត់ (Fixed Deposit %/ឆ្នាំ)</h3>
+              <div className="form-grid">
+                <div>
+                  <label className="label">រយៈពេល ៣ ខែ (%/ឆ្នាំ)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    step="0.1"
+                    value={bankConfig.fdRate3m}
+                    onChange={(e) =>
+                      setBankConfig({ ...bankConfig, fdRate3m: e.target.value })
+                    }
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="label">រយៈពេល ៦ ខែ (%/ឆ្នាំ)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    step="0.1"
+                    value={bankConfig.fdRate6m}
+                    onChange={(e) =>
+                      setBankConfig({ ...bankConfig, fdRate6m: e.target.value })
+                    }
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="label">រយៈពេល ១២ ខែ (%/ឆ្នាំ)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    step="0.1"
+                    value={bankConfig.fdRate12m}
+                    onChange={(e) =>
+                      setBankConfig({ ...bankConfig, fdRate12m: e.target.value })
+                    }
+                    required
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="settings-section">
+              <h3 className="settings-heading">៣. ការគ្រប់គ្រងប្រព័ន្ធទូទៅ</h3>
+              <div className="form-grid">
+                <div>
+                  <label className="label">កម្រិតផ្ទេរប្រចាំថ្ងៃលំនាំដើម (Default Daily Limit — USD)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    step="10"
+                    value={bankConfig.defaultDailyLimitUsd}
+                    onChange={(e) =>
+                      setBankConfig({
+                        ...bankConfig,
+                        defaultDailyLimitUsd: e.target.value,
+                      })
+                    }
+                    required
+                  />
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", paddingTop: 18 }}>
+                  <label
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 10,
+                      cursor: "pointer",
+                      fontWeight: 700,
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={bankConfig.maintenanceMode}
+                      onChange={(e) =>
+                        setBankConfig({
+                          ...bankConfig,
+                          maintenanceMode: e.target.checked,
+                        })
+                      }
+                      style={{ width: 18, height: 18, accentColor: "#dc2626" }}
+                    />
+                    បើករបៀបថែទាំប្រព័ន្ធ (Maintenance Mode)
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 18 }}>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={isSavingConfig}
+                style={{ padding: "10px 20px" }}
+              >
+                <Save size={16} />
+                {isSavingConfig ? "កំពុងរក្សាទុក..." : "រក្សាទុកការកំណត់ទាំងអស់"}
+              </button>
+            </div>
+          </form>
+        )}
       </main>
 
-      {/* CUSTOMER DETAIL & SECURITY MODAL */}
+      {/* CUSTOMER DETAIL, KYC, SUSPEND & DAILY LIMIT MODAL */}
       {selectedUser && (
         <div
           className="modal-backdrop"
@@ -1478,12 +2926,23 @@ export default function App() {
           <div className="modal-card">
             <div className="modal-header">
               <div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <h3 style={{ fontSize: 18, fontWeight: 800 }}>
                     {selectedUser.fullName || "អតិថិជន My Bank"}
                   </h3>
                   {selectedUser.role === "admin" && (
                     <span className="badge badge-admin">ADMIN</span>
+                  )}
+                  {selectedUser.kycVerified && (
+                    <span
+                      className="badge badge-kyc"
+                      style={{ display: "inline-flex", alignItems: "center", gap: 3 }}
+                    >
+                      <BadgeCheck size={12} /> KYC Verified
+                    </span>
+                  )}
+                  {selectedUser.isSuspended && (
+                    <span className="badge badge-suspended">គណនីបានផ្អាក</span>
                   )}
                 </div>
                 <span style={{ fontSize: 12.5, color: "#bae6fd" }}>
@@ -1503,13 +2962,13 @@ export default function App() {
               <div className="detail-grid">
                 <div className="detail-box">
                   <small>សមតុល្យ USD ({selectedUser.accountNumber || "-"})</small>
-                  <strong style={{ color: "#15803d" }}>
+                  <strong style={{ color: "#16a34a" }}>
                     ${Number(selectedUser.balance || 0).toFixed(2)}
                   </strong>
                 </div>
                 <div className="detail-box">
                   <small>សមតុល្យ KHR ({selectedUser.accountNumberKhr || "-"})</small>
-                  <strong style={{ color: "#0369a1" }}>
+                  <strong style={{ color: "#0284c7" }}>
                     {formatKhr(selectedUser.balanceKhr)}
                   </strong>
                 </div>
@@ -1531,25 +2990,56 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Security, KYC & Suspend Controls */}
               <div className="security-box">
                 <div
                   style={{
                     fontWeight: 700,
                     fontSize: 14,
-                    color: "#92400e",
                     marginBottom: 10,
                   }}
                 >
-                  សកម្មភាពសុវត្ថិភាព និងជំនួយគណនី
+                  សកម្មភាពសុវត្ថិភាព KYC និងគ្រប់គ្រងគណនី
                 </div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                  {selectedUser.id !== user?.uid && (
+                    <button
+                      type="button"
+                      className={`btn ${selectedUser.isSuspended ? "btn-success" : "btn-danger"
+                        }`}
+                      onClick={() => handleToggleSuspendAccount(selectedUser)}
+                    >
+                      {selectedUser.isSuspended ? (
+                        <>
+                          <CheckCircle2 size={15} /> បើកគណនីឡើងវិញ (Unsuspend)
+                        </>
+                      ) : (
+                        <>
+                          <Ban size={15} /> ផ្អាកគណនីទាំងមូល (Suspend)
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    className={`btn ${selectedUser.kycVerified ? "btn-outline" : "btn-success"
+                      }`}
+                    onClick={() => handleToggleKycVerified(selectedUser)}
+                  >
+                    <BadgeCheck size={15} />
+                    {selectedUser.kycVerified
+                      ? "ដកស្លាក KYC Verified"
+                      : "បញ្ជាក់ KYC Verified"}
+                  </button>
+
                   <button
                     type="button"
                     className="btn btn-warning"
                     onClick={() => handleResetPin(selectedUser)}
                   >
                     <KeyRound size={15} />
-                    កំណត់លេខ PIN ឡើងវិញ (Reset PIN)
+                    កំណត់ PIN ឡើងវិញ
                   </button>
 
                   <button
@@ -1560,11 +3050,11 @@ export default function App() {
                   >
                     {selectedUser.virtualCardFrozen ? (
                       <>
-                        <Unlock size={15} /> បើកកាតនិម្មិតឡើងវិញ
+                        <Unlock size={15} /> បើកកាតវិញ
                       </>
                     ) : (
                       <>
-                        <Snowflake size={15} /> បង្កកកាតនិម្មិត
+                        <Snowflake size={15} /> បង្កកកាត
                       </>
                     )}
                   </button>
@@ -1581,24 +3071,44 @@ export default function App() {
                         : "តម្លើងជា Admin"}
                     </button>
                   )}
-
-                  <span style={{ fontSize: 12, color: "#78350f", marginLeft: "auto" }}>
-                    ស្ថានភាព PIN៖{" "}
-                    <strong>
-                      {(selectedUser.pin || "").length === 4
-                        ? "បានកំណត់រួច"
-                        : "មិនទាន់មាន PIN"}
-                    </strong>
-                  </span>
                 </div>
               </div>
 
+              {/* Edit Daily Transfer Limit */}
+              <form className="limit-box" onSubmit={handleUpdateDailyLimit}>
+                <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>
+                  កែប្រែកម្រិតផ្ទេរប្រាក់ប្រចាំថ្ងៃ (Daily Transfer Limit — USD)
+                </div>
+                <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+                  <div style={{ flex: "1 1 200px" }}>
+                    <input
+                      className="input"
+                      type="number"
+                      step="1"
+                      min="0"
+                      placeholder="ឧ. 1000 (ដាក់ 0 = គ្មានកំណត់)"
+                      value={dailyLimitInput}
+                      onChange={(e) => setDailyLimitInput(e.target.value)}
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={isSavingLimit}
+                  >
+                    <Save size={15} />
+                    {isSavingLimit ? "កំពុងរក្សាទុក..." : "រក្សាទុកកម្រិតប្រចាំថ្ងៃ"}
+                  </button>
+                  <small className="muted-text">ដាក់លេខ 0 ដើម្បីដកកម្រិតប្រចាំថ្ងៃ</small>
+                </div>
+              </form>
+
+              {/* Admin Withdraw */}
               <form className="withdraw-box" onSubmit={handleAdminWithdraw}>
                 <div
                   style={{
                     fontWeight: 700,
                     fontSize: 14,
-                    color: "#991b1b",
                     marginBottom: 10,
                   }}
                 >
@@ -1655,6 +3165,7 @@ export default function App() {
                 </div>
               </form>
 
+              {/* Login History */}
               <div>
                 <div
                   style={{
@@ -1666,23 +3177,16 @@ export default function App() {
                     gap: 6,
                   }}
                 >
-                  <Smartphone size={16} color="#005b96" />
+                  <Smartphone size={16} color="#0284c7" />
                   ប្រវត្តិការចូលគណនី (Login History — 15 លើកចុងក្រោយ)
                 </div>
 
                 {loadingLogins ? (
-                  <p style={{ color: "#64748b", fontSize: 13 }}>កំពុងទាញយកប្រវត្តិ...</p>
+                  <p className="muted-text" style={{ fontSize: 13 }}>
+                    កំពុងទាញយកប្រវត្តិ...
+                  </p>
                 ) : selectedUserLogins.length === 0 ? (
-                  <div
-                    style={{
-                      padding: 16,
-                      borderRadius: 12,
-                      background: "#f8fafc",
-                      color: "#64748b",
-                      fontSize: 13,
-                      textAlign: "center",
-                    }}
-                  >
+                  <div className="empty-box">
                     មិនទាន់មានកំណត់ត្រា Login History សម្រាប់គណនីនេះទេ
                   </div>
                 ) : (
@@ -1697,7 +3201,7 @@ export default function App() {
                       return (
                         <div className="login-item" key={item.id}>
                           <div>
-                            <div style={{ fontWeight: 700, color: "#0f172a" }}>
+                            <div style={{ fontWeight: 700 }}>
                               {item.deviceModel || "Unknown Device"}{" "}
                               {idx === 0 && (
                                 <span
@@ -1708,12 +3212,12 @@ export default function App() {
                                 </span>
                               )}
                             </div>
-                            <small style={{ color: "#64748b" }}>
+                            <small className="muted-text">
                               {actionText}
                               {item.osVersion ? ` • ${item.osVersion}` : ""}
                             </small>
                           </div>
-                          <div style={{ color: "#475569", fontSize: 12.5, fontWeight: 600 }}>
+                          <div className="muted-text" style={{ fontSize: 12.5, fontWeight: 600 }}>
                             {formatDate(item.timestamp)}
                           </div>
                         </div>

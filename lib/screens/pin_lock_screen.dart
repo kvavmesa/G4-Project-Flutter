@@ -1,17 +1,26 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 import '../services/app_strings.dart';
 
 class PinLockScreen extends StatefulWidget {
   final String fullName;
+  final String? subtitle;
   final String correctPin;
   final VoidCallback onUnlocked;
+  final bool showCloseButton;
+  final bool autoPromptBiometrics;
+  final IconData headerIcon;
 
   const PinLockScreen({
     super.key,
     required this.fullName,
+    this.subtitle,
     required this.correctPin,
     required this.onUnlocked,
+    this.showCloseButton = false,
+    this.autoPromptBiometrics = true,
+    this.headerIcon = Icons.lock_outline_rounded,
   });
 
   @override
@@ -41,7 +50,7 @@ class _PinLockScreenState extends State<PinLockScreen> {
       if (!mounted) return;
 
       setState(() => _canUseBiometrics = ready);
-      if (ready) {
+      if (ready && widget.autoPromptBiometrics) {
         await Future.delayed(const Duration(milliseconds: 350));
         if (mounted) {
           await _authenticateWithBiometrics();
@@ -85,6 +94,7 @@ class _PinLockScreenState extends State<PinLockScreen> {
 
   void _onNumberTap(String digit) {
     if (_enteredPin.length >= 4) return;
+    HapticFeedback.lightImpact();
     setState(() {
       _errorMessage = '';
       _enteredPin += digit;
@@ -92,8 +102,10 @@ class _PinLockScreenState extends State<PinLockScreen> {
 
     if (_enteredPin.length == 4) {
       if (_enteredPin == widget.correctPin) {
+        HapticFeedback.mediumImpact();
         widget.onUnlocked();
       } else {
+        HapticFeedback.heavyImpact();
         setState(() {
           _errorMessage = AppStrings.t('pin_wrong');
         });
@@ -186,40 +198,86 @@ class _PinLockScreenState extends State<PinLockScreen> {
           ),
         ),
         child: SafeArea(
-          child: Column(
+          child: Stack(
             children: [
-              const Spacer(),
-              Container(
-                width: 68,
-                height: 68,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.16),
-                  shape: BoxShape.circle,
+              if (widget.showCloseButton)
+                Positioned(
+                  top: 8,
+                  left: 8,
+                  child: IconButton(
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      color: Colors.white,
+                      size: 28,
+                    ),
+                    onPressed: () => Navigator.of(context).pop(false),
+                  ),
                 ),
-                child: const Icon(
-                  Icons.lock_outline_rounded,
-                  color: Colors.white,
-                  size: 34,
-                ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                widget.fullName.isNotEmpty ? widget.fullName : 'My Bank',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 21,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                AppStrings.tr(
-                  context,
-                  _canUseBiometrics ? 'pin_prompt_bio' : 'pin_prompt_only',
-                ),
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white70, fontSize: 13.5),
-              ),
+              Column(
+                children: [
+                  const Spacer(),
+                  Container(
+                    width: 68,
+                    height: 68,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.16),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      widget.headerIcon,
+                      color: Colors.white,
+                      size: 34,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Text(
+                      widget.fullName.isNotEmpty ? widget.fullName : 'My Bank',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 21,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  if (widget.subtitle != null &&
+                      widget.subtitle!.trim().isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 28),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.2),
+                        ),
+                      ),
+                      child: Text(
+                        widget.subtitle!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 6),
+                  Text(
+                    AppStrings.tr(
+                      context,
+                      _canUseBiometrics ? 'pin_prompt_bio' : 'pin_prompt_only',
+                    ),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white70, fontSize: 13.5),
+                  ),
               const SizedBox(height: 26),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -328,6 +386,8 @@ class _PinLockScreenState extends State<PinLockScreen> {
                 ),
               ],
               const Spacer(),
+            ],
+          ),
             ],
           ),
         ),

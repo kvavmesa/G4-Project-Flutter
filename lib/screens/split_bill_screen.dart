@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -8,6 +7,7 @@ import 'package:gal/gal.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../services/app_strings.dart';
+import '../services/khqr_codec.dart';
 import '../widgets/khqr_card.dart';
 
 class SplitBillScreen extends StatefulWidget {
@@ -79,17 +79,16 @@ class _SplitBillScreenState extends State<SplitBillScreen> {
         ? _noteController.text.trim()
         : _txt(
             isEn,
-            'ចែកវិក្កយបត្រ ($_peopleCount នាក់)',
+            'Split Bill ($_peopleCount people)',
             'Split Bill ($_peopleCount people)',
           );
-    return jsonEncode({
-      'app': 'MYBANK',
-      'account': _activeAccountNumber,
-      'name': widget.fullName,
-      'currency': _currency,
-      'amount': _perPersonAmount,
-      'note': note,
-    });
+    return KhqrCodec.encode(
+      accountNo: _activeAccountNumber,
+      ownerName: widget.fullName,
+      currency: _currency,
+      amount: _perPersonAmount > 0 ? _perPersonAmount : null,
+      note: note,
+    );
   }
 
   Future<File?> _captureSplitQrFile() async {

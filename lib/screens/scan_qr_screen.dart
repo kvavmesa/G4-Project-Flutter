@@ -5,6 +5,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../services/app_settings.dart';
 import '../services/app_strings.dart';
+import '../services/interbank_service.dart';
+import '../services/khqr_codec.dart';
 import 'transfer_screen.dart';
 
 class ScanQrScreen extends StatefulWidget {
@@ -21,6 +23,7 @@ class _ScanQrScreenState extends State<ScanQrScreen> {
 
   bool _isHandlingResult = false;
   bool _isScanningGallery = false;
+  bool _isResolvingPartner = false;
   bool _torchOn = false;
 
   String _txt(bool isEn, String km, String en) => isEn ? en : km;
@@ -32,33 +35,95 @@ class _ScanQrScreenState extends State<ScanQrScreen> {
     );
   }
 
-  void _handleQrRawValue(String rawValue) {
+  Future<void> _handleQrRawValue(String rawValue) async {
     if (_isHandlingResult) return;
     final trimmed = rawValue.trim();
     if (trimmed.isEmpty) return;
 
     final isEn = AppSettings.isEnglish;
+    String bankCode = InterBankService.myBankCode;
     String account = '';
     double? amount;
     String? currency;
     String? note;
+    String? receiverName;
+    bool isQrPayment = true;
 
-    // ១. សាកល្បងអានទម្រង់ JSON របស់ My Bank KHQR / Split Bill
-    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    // ១. អាន និងផ្ទៀងផ្ទាត់ EMVCo KHQR (TLV + CRC-16/CCITT-FALSE)
+    if (KhqrCodec.looksLikeEmvKhqr(trimmed)) {
+      try {
+        final khqr = KhqrCodec.decodeAndVerify(trimmed);
+        account = khqr.accountNo;
+        amount = khqr.amount;
+        currency = khqr.currency;
+        note = khqr.note;
+        receiverName = khqr.ownerName.isNotEmpty ? khqr.ownerName : null;
+
+        if (khqr.normalizedGui == KhqrCodec.myBankGui) {
+          bankCode = InterBankService.myBankCode;
+        } else if (khqr.normalizedGui == KhqrCodec.demoBankGui) {
+          bankCode = 'DEMOBANK';
+        } else {
+          final banks = await InterBankService.fetchPartnerBanks();
+          final matched = banks.where(
+            (b) => b.khqrGui == khqr.normalizedGui,
+          );
+          if (matched.isNotEmpty) {
+            bankCode = matched.first.code;
+          } else {
+            _showError(
+              _txt(
+                isEn,
+                'មិនស្គាល់ធនាគារក្នុង KHQR (${khqr.gui}) ទេ',
+                'Unsupported KHQR bank (${khqr.gui})',
+              ),
+            );
+            return;
+          }
+        }
+      } on KhqrFormatException catch (e) {
+        _showError(
+          _txt(
+            isEn,
+            'កូដ KHQR មិនត្រឹមត្រូវទេ (${e.code})',
+            'Invalid KHQR code (${e.message})',
+          ),
+        );
+        return;
+      }
+    }
+
+    // ២. អានទម្រង់ JSON ចាស់ (Fallback compatibility)
+    if (account.isEmpty && trimmed.startsWith('{') && trimmed.endsWith('}')) {
       try {
         final decoded = jsonDecode(trimmed);
         if (decoded is Map) {
-          account = (decoded['account'] ?? '').toString().trim();
+          final rawBank = (decoded['bankCode'] ?? decoded['app'] ?? '')
+              .toString()
+              .trim()
+              .toUpperCase();
+          if (rawBank == 'DEMOBANK' ||
+              rawBank == 'FRIENDBANK' ||
+              rawBank == 'MYBANK') {
+            bankCode = rawBank == 'FRIENDBANK' ? 'DEMOBANK' : rawBank;
+          }
+
+          account = (decoded['account'] ?? decoded['accountNumber'] ?? '')
+              .toString()
+              .trim();
+
           final rawCur = (decoded['currency'] ?? '').toString().toUpperCase();
           if (rawCur == 'USD' || rawCur == 'KHR') {
             currency = rawCur;
           }
+
           final rawAmt = decoded['amount'];
           if (rawAmt is num) {
             amount = rawAmt.toDouble();
           } else if (rawAmt != null) {
             amount = double.tryParse(rawAmt.toString());
           }
+
           final rawNote = (decoded['note'] ?? '').toString().trim();
           if (rawNote.isNotEmpty) {
             note = rawNote;
@@ -67,9 +132,10 @@ class _ScanQrScreenState extends State<ScanQrScreen> {
       } catch (_) {}
     }
 
-    // ២. បើជាលេខគណនីធម្មតា (ឧ. 001xxxxxx ឬ 002xxxxxx)
+    // ៣. បើជាលេខគណនីធម្មតា (ឧ. 001xxxxxx ឬ 002xxxxxx)
     if (account.isEmpty && RegExp(r'^\d{6,16}$').hasMatch(trimmed)) {
       account = trimmed;
+      isQrPayment = false;
       if (trimmed.startsWith('002')) {
         currency = 'KHR';
       } else if (trimmed.startsWith('001')) {
@@ -81,8 +147,8 @@ class _ScanQrScreenState extends State<ScanQrScreen> {
       _showError(
         _txt(
           isEn,
-          'កូដ QR នេះមិនមែនជាគណនី My Bank KHQR ទេ',
-          'This QR code is not a valid My Bank KHQR',
+          'កូដ QR នេះមិនមែនជាគណនី KHQR ត្រឹមត្រូវទេ',
+          'This QR code is not a valid KHQR',
         ),
       );
       return;
@@ -91,6 +157,42 @@ class _ScanQrScreenState extends State<ScanQrScreen> {
     _isHandlingResult = true;
     HapticFeedback.mediumImpact();
 
+    // ៤. បើជា KHQR របស់ធនាគារដៃគូ (DEMOBANK) ត្រូវហៅ Lookup តាម Backend Gateway ជាមុន
+    if (bankCode != InterBankService.myBankCode) {
+      if (mounted) setState(() => _isResolvingPartner = true);
+      try {
+        final lookup = await InterBankService.lookupPartnerAccount(
+          bankCode: bankCode,
+          accountNo: account,
+          currency: currency,
+        );
+        if (!mounted) return;
+        if (lookup == null) {
+          _isHandlingResult = false;
+          setState(() => _isResolvingPartner = false);
+          _showError(
+            _txt(
+              isEn,
+              'រកមិនឃើញគណនី $account នៅ $bankCode ទេ',
+              'Account $account not found at $bankCode',
+            ),
+          );
+          return;
+        }
+        receiverName = lookup.ownerName;
+        currency = lookup.currency;
+      } catch (e) {
+        if (!mounted) return;
+        _isHandlingResult = false;
+        setState(() => _isResolvingPartner = false);
+        _showError(e.toString().replaceFirst('Exception: ', ''));
+        return;
+      } finally {
+        if (mounted) setState(() => _isResolvingPartner = false);
+      }
+    }
+
+    if (!mounted) return;
     Navigator.pushReplacement(
       context,
       MaterialPageRoute(
@@ -99,6 +201,9 @@ class _ScanQrScreenState extends State<ScanQrScreen> {
           initialAmount: amount,
           initialCurrency: currency,
           initialNote: note,
+          initialBankCode: bankCode,
+          initialReceiverName: receiverName,
+          isQrPayment: isQrPayment,
         ),
       ),
     );
@@ -305,6 +410,31 @@ class _ScanQrScreenState extends State<ScanQrScreen> {
               ),
             ),
           ),
+
+          if (_isResolvingPartner)
+            Container(
+              color: Colors.black.withValues(alpha: 0.65),
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const CircularProgressIndicator(color: Colors.white),
+                    const SizedBox(height: 14),
+                    Text(
+                      _txt(
+                        isEn,
+                        'កំពុងផ្ទៀងផ្ទាត់គណនី KHQR...',
+                        'Verifying partner KHQR account...',
+                      ),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
         ],
       ),
     );

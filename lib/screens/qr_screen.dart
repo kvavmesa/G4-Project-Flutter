@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -8,6 +7,7 @@ import 'package:gal/gal.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../services/app_strings.dart';
+import '../services/khqr_codec.dart';
 import '../widgets/khqr_card.dart';
 import 'split_bill_screen.dart';
 
@@ -58,20 +58,15 @@ class _QrScreenState extends State<QrScreen> {
     return '$formatted ៛';
   }
 
+  /// បង្កើតទិន្នន័យ EMVCo KHQR (TLV + CRC-16/CCITT-FALSE) សម្រាប់ My Bank និង DEMOBANK
   String _buildQrPayload() {
-    final Map<String, dynamic> payload = {
-      'app': 'MYBANK',
-      'account': _activeAccountNumber,
-      'name': widget.fullName,
-      'currency': _currency,
-    };
-    if (_requestAmount != null && _requestAmount! > 0) {
-      payload['amount'] = _requestAmount;
-    }
-    if (_requestNote.isNotEmpty) {
-      payload['note'] = _requestNote;
-    }
-    return jsonEncode(payload);
+    return KhqrCodec.encode(
+      accountNo: _activeAccountNumber,
+      ownerName: widget.fullName,
+      currency: _currency,
+      amount: _requestAmount,
+      note: _requestNote.isNotEmpty ? _requestNote : null,
+    );
   }
 
   Future<File?> _captureQrFile() async {
